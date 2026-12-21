@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+members = ["vendor/vdf", "vendor/model", "vendor/local", "vendor/proto", "vendor/net", "vendor/auth", "vendor/client", "vendor/store", "vendor/depot", "vendor/voice", "app"]
+default-members = ["app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+
+[workspace.dependencies]
+# Steam backend, vendored from SteamInRust @ 50dfc7e (MIT). See vendor/PROVENANCE.md.
+vdf = { path = "vendor/vdf" }
+model = { path = "vendor/model" }
+local = { path = "vendor/local" }
+proto = { path = "vendor/proto" }
+net = { path = "vendor/net" }
+auth = { path = "vendor/auth" }
+client = { path = "vendor/client" }
+store = { path = "vendor/store" }
+depot = { path = "vendor/depot" }
+voice = { path = "vendor/voice" }
+
+prost = "0.14"
+prost-build = "0.14"
+protox = "0.10"
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+flate2 = "1"
+rsa = "0.9"
+rand = "0.8"
+base64 = "0.22"
+directories = "6"
+qrcode = { version = "0.14", default-features = false }
+toml = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls", "query", "form", "multipart", "cookies", "http2", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+open = "5"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
