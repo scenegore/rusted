@@ -20,7 +20,6 @@ pub enum Route {
     StoreApp(model::AppId),
     Profile(model::SteamId),
     Chat(model::SteamId),
-    Downloads,
 }
 
 pub struct Ctx {
@@ -58,6 +57,7 @@ impl Ctx {
             toasts: RefCell::new(None),
             router: RefCell::new(None),
         });
+        ctx.send_settings();
         let weak = Rc::downgrade(&ctx);
         gtk::glib::spawn_future_local(async move {
             while let Ok(e) = rx.recv().await {
@@ -112,6 +112,8 @@ impl Ctx {
                 s.save();
             }
             Event::DownloadFinished { .. } | Event::GameStopped { .. } | Event::VerifyFinished { .. } => self.reload_local(),
+            // Cloud "off" lists every game, so it needs the library.
+            Event::Apps(_) if !self.settings.borrow().cloud => self.send_settings(),
             Event::Error(msg) => self.toast(msg),
             Event::StoreError(msg) => self.toast(msg),
             _ => {}
@@ -126,6 +128,18 @@ impl Ctx {
         if !gone.is_empty() {
             self.listeners.borrow_mut().retain(|l| !gone.iter().any(|g| Rc::ptr_eq(g, l)));
         }
+    }
+
+    /// Tell the engine the saved download and cloud settings.
+    pub fn send_settings(&self) {
+        let (limit, conc, cloud) = {
+            let s = self.settings.borrow();
+            (s.download_limit_kbps, s.download_concurrency.clamp(1, 32), s.cloud)
+        };
+        self.send(Command::DownloadLimits { limit_kbps: limit, concurrency: conc });
+        let root = self.local.borrow().steam_root.clone();
+        let disabled = if cloud { Vec::new() } else { self.state.borrow().apps.as_ref().map(|a| a.keys().copied().collect()).unwrap_or_default() };
+        self.send(Command::CloudSettings { steam_root: (!root.as_os_str().is_empty()).then_some(root), disabled });
     }
 
     /// Read the installed games again (after an install, uninstall or move).

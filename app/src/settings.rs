@@ -29,6 +29,11 @@ pub struct Settings {
     pub installed_only: bool,
     /// Steam language name for store text and downloads ("english").
     pub language: String,
+    /// Download speed limit in KB/s (0 = none) and parallel chunk downloads.
+    pub download_limit_kbps: u64,
+    pub download_concurrency: u32,
+    /// Sync saves with Steam Cloud.
+    pub cloud: bool,
 }
 
 impl Default for Settings {
@@ -42,6 +47,9 @@ impl Default for Settings {
             capsule_width: 150,
             installed_only: false,
             language: "english".into(),
+            download_limit_kbps: 0,
+            download_concurrency: 8,
+            cloud: true,
         }
     }
 }

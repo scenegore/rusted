@@ -60,24 +60,6 @@ pub fn loading(title: &str) -> adw::StatusPage {
     s
 }
 
-/// Remove every child of a box.
-pub fn clear(b: &impl IsA<gtk::Widget>) {
-    let w = b.upcast_ref::<gtk::Widget>();
-    while let Some(c) = w.first_child() {
-        c.unparent();
-    }
-}
-
-pub fn clear_box(b: &gtk::Box) {
-    while let Some(c) = b.first_child() {
-        b.remove(&c);
-    }
-}
-
-pub fn clear_list(b: &gtk::ListBox) {
-    b.remove_all();
-}
-
 /// Open a web page in the user's browser (only Steam's https pages).
 pub fn open_url(url: &str) {
     if url.starts_with("https://") {

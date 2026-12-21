@@ -154,7 +154,6 @@ pub fn build(ctx: &Rcx, window: &adw::ApplicationWindow) -> gtk::Widget {
                 stack.set_visible_child_name("friends");
                 friends.open_chat(id);
             }
-            Route::Downloads => stack.set_visible_child_name("downloads"),
         });
     }
 

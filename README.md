@@ -5,9 +5,55 @@ interface. Linux first (Proton through umu-launcher), with Windows and macOS
 builds planned. **Not affiliated with or endorsed by Valve.** Steam is a
 trademark of Valve Corporation.
 
-> **Status: early work in progress.** The Steam backend builds and its tests
-> pass on Linux; the GTK interface is being written. Nothing here is ready to
-> use yet.
+> **Status: early, untested against a real account.** Everything below
+> builds and its 377 tests pass on Linux, but sign-in, downloads and launching
+> haven't been tried with a live Steam account yet. Expect rough edges.
+
+## What's in it
+
+- **Sign in**: saved accounts, password with Steam Guard (mobile code, email
+  code, approve on phone), QR code for the Steam Mobile app, offline mode.
+- **Library**: every owned game as a cover grid; search, installed/not
+  installed/tools filters, Steam collections, sorting by name, last played,
+  playtime or size. Game pages with Play / Install / Update / Stop, download
+  progress, achievements, playtime, and how the game runs here.
+- **Properties**: Steam-style launch options, forcing a Proton build per game,
+  installed files, Proton prefix, verify, uninstall.
+- **Downloads**: queue with pause, resume, cancel and "download now", speed,
+  time left, verification with automatic repair, speed limit settings,
+  library folders.
+- **Store**: featured and front-page sections, search, game pages
+  (screenshots, description, requirements, reviews, price), wishlist,
+  discovery queue, cart. Checkout opens Steam's website.
+- **Friends**: friends list (requests, in game, online, offline), chat with
+  history and typing notices, group chats, join game, nicknames, remove,
+  block, add friends by name or SteamID.
+- **Community**: profiles with games and comments, inventory with Market
+  prices and selling, Market search, your listings and buy orders, trade
+  offers (accept, decline, cancel), notifications.
+- **Themes**: Adwaita (follows your desktop), Midnight, Nord and Paper built
+  in, plus your own CSS themes in `~/.config/rusted/themes/`. Light/dark and
+  accent color settings.
+
+Not there yet: voice chat, the in-game overlay, Big Picture mode, Steam
+features inside native Linux games (achievements, cloud from the game itself),
+Workshop browsing, screenshots, badges, and Windows/macOS builds.
+
+## Themes
+
+A theme is a CSS file that sets libadwaita's CSS variables. Copy
+`~/.config/rusted/themes/example.css`, change the colors, and pick it in
+Settings > Appearance:
+
+```css
+/* @name My Theme
+   @scheme dark */
+:root {
+  --window-bg-color: #1e1e2e;
+  --accent-bg-color: #cba6f7;
+}
+.capsule-badge { background: #a6e3a1; }
+```
 
 ## How it's built
 
@@ -36,7 +82,8 @@ sudo dnf install gtk4-devel libadwaita-devel openssl-devel
 sudo dnf install umu-launcher
 
 cargo build --release
-cargo test --workspace
+# voice chat (optional) needs CMake, so leave it out of test runs
+cargo test --workspace --exclude voice
 ```
 
 Saved sign-ins are kept in your desktop's keyring (Secret Service), never in

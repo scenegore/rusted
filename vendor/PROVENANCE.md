@@ -23,3 +23,5 @@ Every change is marked with a `Rusted` comment in the code.
 | `client/src/compat_linux.rs` (new), `client/src/compat.rs` | Steam Play on Linux: Proton runners (GE-Proton, Valve's Proton, umu-launcher's automatic builds), umu-run or the `proton` script, per-game Steam-style launch options (`VAR=1 gamemoderun %command% -args`), the `steamuser` folder in Proton prefixes. |
 | `client/src/launch.rs` | On Linux, Windows games with anti-cheat or Steam DRM go to the official client. Launch options apply to native games too. Linux error messages. |
 | `client/src/cloud.rs`, tests in `compat.rs` / `launch.rs` | Test expectations for Linux. |
+| `client/src/store.rs`, `client/src/launch.rs` | Config folder and keyring entries use Rusted's own id (`io.github.scenegore.Rusted`), so they never mix with a SteamInRust install. |
+| `client/src/compat.rs` | `linux_umu()`: whether umu-launcher is installed, for the interface. |

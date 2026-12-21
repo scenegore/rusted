@@ -8,7 +8,7 @@ use client::{Command, Event};
 use gtk::{gio, glib};
 use model::{AppId, InstallState};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 pub struct Library {
@@ -326,9 +326,4 @@ fn order(ctx: &Rcx, sort: u32, a: AppId, b: AppId) -> std::cmp::Ordering {
         }
     };
     if sort == 0 { by_name } else { key(b).cmp(&key(a)).then(by_name) }
-}
-
-/// Games by id, for other screens.
-pub fn installed(ctx: &Rcx) -> HashMap<AppId, model::InstalledGame> {
-    ctx.local.borrow().games.iter().map(|g| (g.app_id, g.clone())).collect()
 }

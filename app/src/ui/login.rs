@@ -100,9 +100,17 @@ pub fn build(ctx: &Rcx, window: &adw::ApplicationWindow) -> gtk::Widget {
     {
         // The QR code is asked for while its tab shows.
         let ctx = ctx.clone();
-        modes.connect_visible_child_name_notify(move |m| match m.visible_child_name().as_deref() {
-            Some("qr") => ctx.send(Command::LoginQr),
-            _ => ctx.send(Command::CancelLogin),
+        modes.connect_visible_child_name_notify(move |m| {
+            // Only while signing in: never cancel a session that's already up.
+            let phase = ctx.state.borrow().phase.clone();
+            if matches!(phase, client::state::Phase::LoggedIn) {
+                return;
+            }
+            match m.visible_child_name().as_deref() {
+                Some("qr") => ctx.send(Command::LoginQr),
+                _ if matches!(phase, client::state::Phase::Qr(_)) => ctx.send(Command::CancelLogin),
+                _ => {}
+            }
         });
     }
     {

@@ -4,6 +4,7 @@ description = "Unofficial native Steam client with a GTK4/libadwaita interface"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [[bin]]
 name = "rusted"
