@@ -1034,3 +1034,11 @@ mod tests {
         assert_eq!(back, c);
     }
 }
+
+/// Rusted: is umu-launcher installed (Linux)? Proton runs through it when it is.
+pub fn linux_umu() -> bool {
+    #[cfg(target_os = "linux")]
+    return linux::umu_run().is_some();
+    #[cfg(not(target_os = "linux"))]
+    return false;
+}

@@ -493,7 +493,7 @@ pub fn spawn_with_steamclient(app: &OwnedApp, install_dir: &Path, args: &LaunchA
     // Always capture steamclient DLL diagnostics unless the user overrode the path.
     // Rotate at 5 MiB so long sessions never grow the file unboundedly.
     if std::env::var_os("STEAMINRUST_STEAMCLIENT_LOG").is_none() {
-        if let Some(dirs) = directories::ProjectDirs::from("", "", "SteamInRust") {
+        if let Some(dirs) = directories::ProjectDirs::from("io.github", "scenegore", "Rusted") {
             let log_dir = dirs.data_local_dir();
             let _ = std::fs::create_dir_all(log_dir);
             let log_path = log_dir.join("steamclient.log");

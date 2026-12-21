@@ -76,11 +76,11 @@ fn resolve_config_dir(primary: Option<PathBuf>) -> PathBuf {
 }
 
 pub fn config_dir() -> PathBuf {
-    resolve_config_dir(directories::ProjectDirs::from("dev", "SteamInRust", "SteamInRust").map(|d| d.config_dir().to_path_buf()))
+    resolve_config_dir(directories::ProjectDirs::from("io.github", "scenegore", "Rusted") /* Rusted: own namespace */.map(|d| d.config_dir().to_path_buf()))
 }
 
 pub(crate) fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    let base = directories::ProjectDirs::from("dev", "SteamInRust", "SteamInRust")
+    let base = directories::ProjectDirs::from("io.github", "scenegore", "Rusted") /* Rusted: own namespace */
         .map(|d| d.config_dir().to_path_buf())
         .unwrap_or_else(fallback_config_dir);
     ensure_private_dir_at(dir, Some(&base))
@@ -341,7 +341,7 @@ pub fn remove(account: &str) {
 mod secrets {
     use super::SavedAccount;
 
-    const SERVICE: &str = "dev.SteamInRust.SteamInRust";
+    const SERVICE: &str = "io.github.scenegore.Rusted"; // Rusted: own keyring namespace
 
     fn entry(kind: &str, account: &str) -> keyring::Result<keyring::Entry> {
         keyring::Entry::new(&format!("{SERVICE}.{kind}"), &account.to_lowercase())
