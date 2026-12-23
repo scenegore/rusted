@@ -32,4 +32,5 @@ Every change is marked with a `Rusted` comment in the code.
 | `client/src/compat.rs`, `launch.rs`, `session.rs`, `download.rs` | On Linux, games with no Linux version always count as the Windows version: the official client doesn't record it in the manifest. |
 | `client/src/launch.rs` | Turns off Proton's `lsteamclient` redirect for games started with our `steamclient64.dll`, which it otherwise takes over. |
 | `client/src/compat.rs` | Saves in a Proton prefix are always `steamuser`'s, also before the prefix is made (the first cloud sync put them in another user's folder). |
+| `client/src/launch.rs`, `client/src/compat_linux.rs` | Stop closes everything in a Proton game's prefix: Wine's processes leave the process group that was stopped before. |
 | `client/src/compat.rs` | `linux_umu()`: whether umu-launcher is installed, for the interface. |

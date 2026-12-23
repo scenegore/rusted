@@ -5,10 +5,10 @@ interface. Linux first (Windows games through Proton), with Windows and macOS
 builds planned. **Not affiliated with or endorsed by Valve.** Steam is a
 trademark of Valve Corporation.
 
-> **Status: early.** Signing in, the library, Steam Cloud downloads and
-> playing a Windows game through Proton with Steam features have worked with a
-> real account on Fedora, with one game so far. Uploading saves, achievements
-> and most other games haven't been tried yet. Expect rough edges.
+> **Status: early.** Signing in, the library, and playing a Windows game
+> through Proton with Steam features, achievements and Steam Cloud saves (both
+> ways) have worked with a real account on Fedora, with one game so far. That
+> game once froze while closing; Stop ends it. Expect rough edges.
 
 ## What's in it
 

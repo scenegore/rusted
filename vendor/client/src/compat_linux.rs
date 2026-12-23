@@ -178,6 +178,50 @@ pub fn ensure_prefix(runner: &Runner, prefix: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// --------------------------------------------------------------- stopping
+
+const DATA_PATH: &str = "STEAM_COMPAT_DATA_PATH";
+
+/// The compat data folder a process runs with.
+fn data_path_of(pid: u32) -> Option<Vec<u8>> {
+    let env = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let value = env.split(|b| *b == 0).find_map(|v| v.strip_prefix(DATA_PATH.as_bytes())?.strip_prefix(b"="))?;
+    (!value.is_empty()).then(|| value.to_vec())
+}
+
+/// Every process running with this compat data folder, except Rusted.
+fn in_prefix(data: &[u8]) -> Vec<u32> {
+    let me = std::process::id();
+    let Ok(rd) = std::fs::read_dir("/proc") else { return Vec::new() };
+    rd.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).filter(|p| *p != me && data_path_of(*p).as_deref() == Some(data)).collect()
+}
+
+/// Close everything in the prefix that `pid` (the Proton we started) uses:
+/// Wine's processes leave its process group, so they're found by their
+/// environment. Asks first, then ends what's left after a few seconds.
+/// False when `pid` isn't a Proton launch. Blocking.
+pub fn stop_prefix(pid: u32) -> bool {
+    let Some(data) = data_path_of(pid) else { return false };
+    // Rusted itself was started with one (from a Proton game?): not ours to stop.
+    if data_path_of(std::process::id()).as_ref() == Some(&data) {
+        return false;
+    }
+    for signal in ["-TERM", "-KILL"] {
+        let pids = in_prefix(&data);
+        if pids.is_empty() {
+            break;
+        }
+        let _ = std::process::Command::new("kill").arg(signal).args(pids.iter().map(u32::to_string)).stderr(std::process::Stdio::null()).status();
+        for _ in 0..50 {
+            if in_prefix(&data).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    true
+}
+
 // --------------------------------------------------- Steam-style launch options
 
 /// A game's launch options split Steam's way: `ENV=1 wrapper %command% args`.
@@ -245,6 +289,24 @@ pub fn options_for(app_id: AppId) -> LaunchOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stop_reaches_processes_outside_the_group() {
+        use std::os::unix::process::CommandExt;
+        use std::process::Command;
+        let data = format!("/tmp/rusted-stop-test-{}", std::process::id());
+        let sleep = |data: &str| Command::new("sleep").arg("60").env(DATA_PATH, data).process_group(0).spawn().unwrap();
+        let (mut launcher, mut game, mut other) = (sleep(&data), sleep(&data), sleep("/tmp/rusted-stop-test-other"));
+        // Reap them as they end, or they'd stay listed as zombies.
+        let pid = launcher.id();
+        let waiter = std::thread::spawn(move || (launcher.wait().unwrap(), game.wait().unwrap()));
+        assert!(stop_prefix(pid));
+        let (a, b) = waiter.join().unwrap();
+        assert!(!a.success() && !b.success());
+        assert!(other.try_wait().unwrap().is_none(), "another game was stopped");
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
 
     #[test]
     fn steam_style_options() {

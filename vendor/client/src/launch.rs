@@ -697,6 +697,11 @@ pub fn kill_tree(pid: u32) {
             .creation_flags(0x0800_0000)
             .status();
     }
+    // Rusted: Wine moves a Proton game out of the process group we started.
+    #[cfg(target_os = "linux")]
+    if crate::compat::linux::stop_prefix(pid) {
+        return;
+    }
     #[cfg(not(windows))]
     {
         let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).status();
