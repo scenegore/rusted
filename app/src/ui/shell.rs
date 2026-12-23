@@ -16,6 +16,7 @@ pub fn build(ctx: &Rcx, window: &adw::ApplicationWindow) -> gtk::Widget {
     let downloads = super::downloads::build(ctx);
 
     let stack = adw::ViewStack::new();
+    crate::util::fade_tabs(&stack);
     stack.add_titled_with_icon(&library.nav, Some("library"), "Library", "view-grid-symbolic");
     stack.add_titled_with_icon(&store.nav, Some("store"), "Store", "emblem-shared-symbolic");
     stack.add_titled_with_icon(&community.nav, Some("community"), "Community", "system-users-symbolic");

@@ -47,7 +47,7 @@ pub fn build(ctx: &Rcx) -> Rc<Downloads> {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 24);
     body.append(&active_group);
     body.append(&done_group);
-    let stack = gtk::Stack::new();
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
     stack.add_named(&empty, Some("empty"));
     stack.add_named(&util::scrolled(&util::clamp(&body, 900)), Some("list"));
 

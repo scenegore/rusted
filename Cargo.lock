@@ -3458,6 +3458,7 @@ dependencies = [
  "directories",
  "flate2",
  "gtk4",
+ "image",
  "libadwaita",
  "local",
  "model",

@@ -8,8 +8,11 @@ use client::{Command, Event};
 use gtk::{gio, glib};
 use model::{AppId, InstallState};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// The badges of the capsules on screen.
+type Badges = Rc<RefCell<HashMap<AppId, glib::WeakRef<gtk::Label>>>>;
 
 pub struct Library {
     pub nav: adw::NavigationView,
@@ -102,8 +105,18 @@ pub fn build(ctx: &Rcx) -> Rc<Library> {
         overlay.add_overlay(&badge);
         item.set_child(Some(&overlay));
     });
+    let badges = Badges::default();
     {
-        let ctx = ctx.clone();
+        let badges = badges.clone();
+        factory.connect_unbind(move |_, item| {
+            let item = item.downcast_ref::<gtk::ListItem>().expect("list item");
+            if let Some(o) = item.item().and_downcast::<glib::BoxedAnyObject>() {
+                badges.borrow_mut().remove(&*o.borrow::<AppId>());
+            }
+        });
+    }
+    {
+        let (ctx, badges) = (ctx.clone(), badges.clone());
         factory.connect_bind(move |_, item| {
             let item = item.downcast_ref::<gtk::ListItem>().expect("list item");
             let id = *item.item().and_downcast::<glib::BoxedAnyObject>().expect("item").borrow::<AppId>();
@@ -115,26 +128,15 @@ pub fn build(ctx: &Rcx) -> Rc<Library> {
             overlay.set_tooltip_text(Some(&name));
             name_label.set_label(&name);
             name_label.set_visible(true);
-            let (text, visible) = match badge(&ctx, id) {
-                Badge::None => ("", false),
-                Badge::Installed => ("Installed", true),
-                Badge::Update => ("Update", true),
-                Badge::Downloading => ("Downloading", true),
-                Badge::Playing => ("Playing", true),
-            };
-            badge_label.set_label(text);
-            badge_label.set_visible(visible);
-            let want = format!("{id}");
-            pic.set_widget_name(&want);
-            pic.set_paintable(None::<&gtk::gdk::Paintable>);
-            let (wp, wl) = (pic.downgrade(), name_label.downgrade());
-            images::load_first(vec![model::art::capsule(id), model::art::header(id)], move |t| {
-                let (Some(p), Some(l)) = (wp.upgrade(), wl.upgrade()) else { return };
-                if p.widget_name() != want {
-                    return;
+            show_badge(&badge_label, badge(&ctx, id));
+            badges.borrow_mut().insert(id, badge_label.downgrade());
+            let wl = name_label.downgrade();
+            // Twice the size shown, for HiDPI screens.
+            let cover = (width as u32 * 2, width as u32 * 3);
+            images::set_picture_cover(&pic, vec![model::art::capsule(id), model::art::header(id)], Some(cover), move |found| {
+                if let Some(l) = wl.upgrade() {
+                    l.set_visible(!found);
                 }
-                l.set_visible(t.is_none());
-                p.set_paintable(t.as_ref());
             });
         });
     }
@@ -152,9 +154,11 @@ pub fn build(ctx: &Rcx) -> Rc<Library> {
     }
 
     let empty = crate::util::loading("Loading your library…");
-    let content = gtk::Stack::new();
+    let content = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
     content.add_named(&empty, Some("loading"));
-    content.add_named(&gtk::ScrolledWindow::builder().child(&grid).vexpand(true).build(), Some("grid"));
+    let scroller = gtk::ScrolledWindow::builder().child(&grid).vexpand(true).build();
+    crate::util::smooth_wheel(&scroller);
+    content.add_named(&scroller, Some("grid"));
     let none = adw::StatusPage::builder().icon_name("edit-find-symbolic").title("No games here").description("Try another search or filter.").build();
     content.add_named(&none, Some("none"));
 
@@ -213,9 +217,29 @@ pub fn build(ctx: &Rcx) -> Rc<Library> {
         });
     }
 
+    let redraw = {
+        let (ctx, filters, r) = (ctx.clone(), filters.clone(), refilter.clone());
+        move || {
+            // Only the badges on screen: rebuilding the list would lose the
+            // place while scrolling.
+            for (id, l) in badges.borrow().iter() {
+                if let Some(l) = l.upgrade() {
+                    show_badge(&l, badge(&ctx, *id));
+                }
+            }
+            let moves = {
+                let f = filters.borrow();
+                matches!(f.show, 1 | 2) || f.sort != 0
+            };
+            if moves {
+                r();
+            }
+        }
+    };
     // Fill from state and keep it current.
-    let rebuild = {
-        let (ctx, model, r) = (ctx.clone(), model.clone(), refilter.clone());
+    let rebuild = Rc::new({
+        let (ctx, model, r, redraw) = (ctx.clone(), model.clone(), refilter.clone(), redraw.clone());
+        let shown: RefCell<Vec<(AppId, String)>> = RefCell::default();
         move || {
             let ids: Vec<AppId> = {
                 let st = ctx.state.borrow();
@@ -226,23 +250,24 @@ pub fn build(ctx: &Rcx) -> Rc<Library> {
                         ids.push(g.app_id);
                     }
                 }
+                ids.sort_unstable();
                 ids
             };
+            // Steam's list is mostly the saved one again: leave it be then.
+            let now: Vec<(AppId, String)> = {
+                let st = ctx.state.borrow();
+                ids.iter().map(|id| (*id, st.app_name(*id).unwrap_or("").to_string())).collect()
+            };
+            if !now.is_empty() && *shown.borrow() == now {
+                redraw();
+                return;
+            }
+            *shown.borrow_mut() = now;
             let items: Vec<glib::BoxedAnyObject> = ids.into_iter().map(glib::BoxedAnyObject::new).collect();
             model.splice(0, model.n_items(), &items);
             r();
         }
-    };
-    let redraw = {
-        let model = model.clone();
-        let r = refilter.clone();
-        move || {
-            // Rebind visible capsules (badges) without losing the scroll.
-            let n = model.n_items();
-            model.items_changed(0, n, n);
-            r();
-        }
-    };
+    });
     let deb_rebuild = Debounce::default();
     let deb_redraw = Debounce::default();
     {
@@ -253,7 +278,7 @@ pub fn build(ctx: &Rcx) -> Rc<Library> {
                     c.send(Command::LoadSteamCollections);
                 }
                 let r = rebuild.clone();
-                deb_rebuild.run(150, r);
+                deb_rebuild.run(150, move || r());
             }
             Event::SteamCollections(Ok(list)) => {
                 *cols.borrow_mut() = list.iter().filter(|c| !c.dynamic && c.id != "hidden").cloned().collect();
@@ -271,6 +296,17 @@ pub fn build(ctx: &Rcx) -> Rc<Library> {
         });
     }
     lib
+}
+
+fn show_badge(label: &gtk::Label, b: Badge) {
+    label.set_label(match b {
+        Badge::None => "",
+        Badge::Installed => "Installed",
+        Badge::Update => "Update",
+        Badge::Downloading => "Downloading",
+        Badge::Playing => "Playing",
+    });
+    label.set_visible(b != Badge::None);
 }
 
 fn badge(ctx: &Rcx, id: AppId) -> Badge {

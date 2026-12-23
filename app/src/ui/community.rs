@@ -41,6 +41,7 @@ fn money(ctx: &Rcx, cents: u64) -> String {
 pub fn build(ctx: &Rcx) -> Rc<Community> {
     let nav = adw::NavigationView::new();
     let stack = adw::ViewStack::new();
+    util::fade_tabs(&stack);
     let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).halign(gtk::Align::Center).margin_top(6).margin_bottom(6).build();
 
     let me_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -346,7 +347,7 @@ fn item_tile(ctx: &Rcx, app: AppId, item: &model::InventoryItem) -> gtk::Button 
     if item.amount > 1 {
         b.append(&gtk::Label::builder().label(format!("×{}", item.amount)).css_classes(["dim-label", "caption"]).build());
     }
-    let btn = gtk::Button::builder().child(&b).css_classes(["flat"]).tooltip_text(&item.name).build();
+    let btn = gtk::Button::builder().child(&b).css_classes(["flat", "lift"]).tooltip_text(&item.name).build();
     let (c, it) = (ctx.clone(), item.clone());
     btn.connect_clicked(move |w| item_dialog(&c, app, &it, w));
     btn

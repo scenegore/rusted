@@ -1,10 +1,10 @@
 //! The main window: the sign-in screen until signed in, then the shell.
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Rcx};
 use adw::prelude::*;
 use client::{Command, Event};
 
-pub fn build(app: &adw::Application) {
+pub fn build(app: &adw::Application) -> Rcx {
     let ctx = Ctx::start();
     let window = adw::ApplicationWindow::builder().application(app).title("Rusted").default_width(1280).default_height(820).width_request(360).height_request(400).build();
     let toasts = adw::ToastOverlay::new();
@@ -48,6 +48,8 @@ pub fn build(app: &adw::Application) {
         _ => {}
     });
 
+    crate::shortcut::init(&ctx);
+
     // Steam Cloud's answers, whichever page the game was started from.
     {
         let (weak, w) = (std::rc::Rc::downgrade(&ctx), window.downgrade());
@@ -69,4 +71,5 @@ pub fn build(app: &adw::Application) {
         }
     }
     window.present();
+    ctx
 }

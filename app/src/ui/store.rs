@@ -177,7 +177,7 @@ fn card(ctx: &Rcx, nav: &adw::NavigationView, it: &store::Item, width: i32) -> g
     row.append(&name);
     row.append(&price_widget(&it.price));
     col.append(&row);
-    let b = gtk::Button::builder().child(&col).css_classes(["flat"]).tooltip_text(&it.name).build();
+    let b = gtk::Button::builder().child(&col).css_classes(["flat", "lift"]).tooltip_text(&it.name).build();
     let (c, n, id) = (ctx.clone(), nav.clone(), it.app_id);
     b.connect_clicked(move |_| n.push(&app_page(&c, &n, id)));
     b
@@ -206,7 +206,7 @@ fn fill_front(ctx: &Rcx, nav: &adw::NavigationView, front: &gtk::Box, featured: 
             carousel.append(&card(ctx, nav, it, 616));
         }
         let dots = adw::CarouselIndicatorDots::builder().carousel(&carousel).build();
-        let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["rise-in"]).build();
         b.append(&gtk::Label::builder().label("Featured").xalign(0.0).css_classes(["title-2"]).build());
         b.append(&carousel);
         b.append(&dots);
@@ -228,7 +228,7 @@ fn fill_front(ctx: &Rcx, nav: &adw::NavigationView, front: &gtk::Box, featured: 
             row.append(&card(ctx, nav, it, 230));
         }
         let scroll = gtk::ScrolledWindow::builder().child(&row).vscrollbar_policy(gtk::PolicyType::Never).build();
-        let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).css_classes(["rise-in"]).build();
         b.append(&gtk::Label::builder().label(&s.title).xalign(0.0).css_classes(["title-3"]).build());
         b.append(&scroll);
         front.append(&b);
@@ -243,7 +243,7 @@ enum IdList {
 /// Wishlist / discovery queue: app ids from the engine, names and prices from the store.
 fn id_list_page(ctx: &Rcx, nav: &adw::NavigationView, title: &str, kind: IdList) -> adw::NavigationPage {
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-    let stack = gtk::Stack::new();
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
     stack.add_named(&util::loading("Loading…"), Some("loading"));
     stack.add_named(&util::scrolled(&util::clamp(&list, 900)), Some("list"));
     let page = super::nav_page(title, &stack);
@@ -341,7 +341,7 @@ fn cart_page(ctx: &Rcx) -> adw::NavigationPage {
 
 /// A game's store page.
 fn app_page(ctx: &Rcx, nav: &adw::NavigationView, id: AppId) -> adw::NavigationPage {
-    let stack = gtk::Stack::new();
+    let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
     stack.add_named(&util::loading("Loading…"), Some("loading"));
     let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
     stack.add_named(&util::scrolled(&util::clamp(&body, 1000)), Some("page"));

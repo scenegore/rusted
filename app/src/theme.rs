@@ -41,6 +41,16 @@ const BASE_CSS: &str = r#"
 .store-discount { padding: 2px 6px; border-radius: 4px; background: #4c6b22; color: #d2efa9; font-weight: bold; }
 .store-original { text-decoration: line-through; opacity: 0.6; }
 .item-tile { border-radius: 6px; background: alpha(currentColor, 0.06); padding: 6px; }
+/* Motion. GTK skips all of it when the system's animations are off. */
+@keyframes rusted-fade { from { opacity: 0; } }
+@keyframes rusted-rise { from { opacity: 0; transform: translateY(12px); } }
+.fade-in { animation: rusted-fade 220ms ease-out; }
+.rise-in { animation: rusted-rise 260ms cubic-bezier(0.2, 0.8, 0.3, 1); }
+.capsule-card, .lift { transition: transform 160ms ease-out, box-shadow 160ms ease-out, background-color 160ms ease-out; }
+gridview > child:hover .capsule-card { transform: scale(1.04); box-shadow: 0 4px 14px alpha(black, 0.45); }
+gridview > child:active .capsule-card { transform: scale(0.98); }
+.lift:hover { transform: translateY(-3px); }
+.lift:active { transform: scale(0.98); }
 "#;
 
 /// Pure black, for OLED screens: black pixels are switched off.

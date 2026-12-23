@@ -91,41 +91,110 @@ async fn fetch(url: String) -> Option<Vec<u8>> {
     Some(bytes.to_vec())
 }
 
+/// Unpack a picture. Done on the runtime's threads: on the main thread it
+/// would hold up drawing, which shows as stutter while scrolling. With
+/// `cover`, one larger than needed to cover that size is made smaller.
+fn decode(bytes: Vec<u8>, cover: Option<(u32, u32)>) -> Option<gdk::Texture> {
+    if let Some((w, h)) = cover {
+        // The size alone first: most are small enough as they are.
+        let size = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+        let scale = size.map_or(1.0, |(iw, ih)| (w as f64 / iw as f64).max(h as f64 / ih as f64));
+        if let (Some((iw, ih)), true) = (size, scale < 1.0) {
+            if let Ok(img) = image::load_from_memory(&bytes) {
+                let (w, h) = ((iw as f64 * scale).round() as u32, (ih as f64 * scale).round() as u32);
+                let px = image::imageops::thumbnail(&img.into_rgba8(), w, h);
+                return Some(gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &glib::Bytes::from_owned(px.into_raw()), w as usize * 4).upcast());
+            }
+        }
+    }
+    gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok()
+}
+
+async fn fetch_decoded(url: String, cover: Option<(u32, u32)>) -> Option<gdk::Texture> {
+    // A few at a time: a fast scroll asks for hundreds.
+    static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let bytes = fetch(url).await?;
+    let _permit = DECODERS.acquire().await.ok()?;
+    tokio::task::spawn_blocking(move || decode(bytes, cover)).await.ok()?
+}
+
+/// Unpacked pictures kept in memory, up to this many bytes.
+const MEMORY_BYTES: usize = 384 * 1024 * 1024;
+
+#[derive(Default)]
+struct Memory {
+    /// The picture (none: there isn't one), and when it was last used.
+    map: HashMap<String, (Option<gdk::Texture>, u64)>,
+    bytes: usize,
+    clock: u64,
+}
+
+impl Memory {
+    fn size(t: &Option<gdk::Texture>) -> usize {
+        t.as_ref().map_or(0, |t| t.width() as usize * t.height() as usize * 4)
+    }
+
+    fn get(&mut self, key: &str) -> Option<Option<gdk::Texture>> {
+        self.clock += 1;
+        let e = self.map.get_mut(key)?;
+        e.1 = self.clock;
+        Some(e.0.clone())
+    }
+
+    fn insert(&mut self, key: String, tex: Option<gdk::Texture>, limit: usize) {
+        self.clock += 1;
+        self.bytes += Self::size(&tex);
+        if let Some((old, _)) = self.map.insert(key, (tex, self.clock)) {
+            self.bytes -= Self::size(&old);
+        }
+        if self.bytes <= limit {
+            return;
+        }
+        // Forget those unused longest, down to three quarters.
+        let mut old: Vec<(u64, String)> = self.map.iter().filter(|(_, v)| v.0.is_some()).map(|(k, v)| (v.1, k.clone())).collect();
+        old.sort_unstable();
+        for (_, k) in old {
+            if self.bytes <= limit / 4 * 3 {
+                break;
+            }
+            if let Some((t, _)) = self.map.remove(&k) {
+                self.bytes -= Self::size(&t);
+            }
+        }
+    }
+}
+
 thread_local! {
-    static MEMORY: RefCell<HashMap<String, Option<gdk::Texture>>> = RefCell::new(HashMap::new());
+    static MEMORY: RefCell<Memory> = RefCell::default();
     static WAITING: RefCell<HashMap<String, Vec<Box<dyn FnOnce(Option<gdk::Texture>)>>>> = RefCell::new(HashMap::new());
 }
 
 /// Get a picture; `done` runs on the main thread (at once when cached).
 pub fn load(url: &str, done: impl FnOnce(Option<gdk::Texture>) + 'static) {
+    load_cover(url, None, done);
+}
+
+fn load_cover(url: &str, cover: Option<(u32, u32)>, done: impl FnOnce(Option<gdk::Texture>) + 'static) {
     if !allowed(url) {
         done(None);
         return;
     }
-    if let Some(hit) = MEMORY.with(|m| m.borrow().get(url).cloned()) {
+    let key = cover.map_or_else(|| url.to_string(), |(w, h)| format!("{url} {w}x{h}"));
+    if let Some(hit) = MEMORY.with(|m| m.borrow_mut().get(&key)) {
         done(hit);
         return;
     }
     let first = WAITING.with(|w| {
         let mut w = w.borrow_mut();
-        let list = w.entry(url.to_string()).or_default();
+        let list = w.entry(key.clone()).or_default();
         list.push(Box::new(done));
         list.len() == 1
     });
     if !first {
         return;
     }
-    let key = url.to_string();
-    rt::spawn(fetch(url.to_string()), move |bytes| {
-        let tex = bytes.and_then(|b| gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
-        MEMORY.with(|m| {
-            let mut m = m.borrow_mut();
-            // Keep memory bounded: forget everything past a few thousand pictures.
-            if m.len() > 3000 {
-                m.clear();
-            }
-            m.insert(key.clone(), tex.clone());
-        });
+    rt::spawn(fetch_decoded(url.to_string(), cover), move |tex| {
+        MEMORY.with(|m| m.borrow_mut().insert(key.clone(), tex.clone(), MEMORY_BYTES));
         let waiters = WAITING.with(|w| w.borrow_mut().remove(&key)).unwrap_or_default();
         for f in waiters {
             f(tex.clone());
@@ -134,31 +203,45 @@ pub fn load(url: &str, done: impl FnOnce(Option<gdk::Texture>) + 'static) {
 }
 
 /// The first of `urls` that exists.
-pub fn load_first(urls: Vec<String>, done: impl FnOnce(Option<gdk::Texture>) + 'static) {
+fn load_first_cover(urls: Vec<String>, cover: Option<(u32, u32)>, done: impl FnOnce(Option<gdk::Texture>) + 'static) {
     let mut urls = urls.into_iter();
     let Some(url) = urls.next() else {
         done(None);
         return;
     };
     let rest: Vec<String> = urls.collect();
-    load(&url, move |t| match t {
+    load_cover(&url, cover, move |t| match t {
         Some(t) => done(Some(t)),
-        None => load_first(rest, done),
+        None => load_first_cover(rest, cover, done),
     });
 }
 
 /// Show a picture in `picture` (it remembers which one it wants, so a
 /// recycled list row never gets a late, wrong one).
 pub fn set_picture(picture: &gtk::Picture, urls: Vec<String>) {
+    set_picture_cover(picture, urls, None, |_| {});
+}
+
+/// [`set_picture`] for one shown at most `cover` large (in pixels); `shown`
+/// hears whether there was a picture. One that had to load fades in.
+pub fn set_picture_cover(picture: &gtk::Picture, urls: Vec<String>, cover: Option<(u32, u32)>, shown: impl FnOnce(bool) + 'static) {
     let want = urls.first().cloned().unwrap_or_default();
     picture.set_widget_name(&want);
     picture.set_paintable(None::<&gdk::Paintable>);
+    picture.remove_css_class("fade-in");
     let weak = picture.downgrade();
-    load_first(urls, move |t| {
+    let at_once = std::rc::Rc::new(std::cell::Cell::new(true));
+    let now = at_once.clone();
+    load_first_cover(urls, cover, move |t| {
         if let Some(p) = weak.upgrade().filter(|p| p.widget_name() == want) {
+            if !now.get() {
+                p.add_css_class("fade-in");
+            }
             p.set_paintable(t.as_ref());
+            shown(t.is_some());
         }
     });
+    at_once.set(false);
 }
 
 /// An avatar's picture into an `adw::Avatar`.
@@ -174,7 +257,51 @@ pub fn set_avatar(avatar: &adw::Avatar, url: String) {
 
 #[cfg(test)]
 mod tests {
-    use super::allowed;
+    use super::*;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(w, h, image::Rgba([200, 10, 10, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn large_pictures_shrink_to_cover() {
+        let size = |w, h, cover| decode(png(w, h), cover).map(|t| (t.width(), t.height()));
+        assert_eq!(size(600, 900, Some((300, 450))), Some((300, 450)));
+        // A wide one still covers the height; a small one stays as it is.
+        assert_eq!(size(920, 430, Some((100, 215))), Some((460, 215)));
+        assert_eq!(size(100, 150, Some((300, 450))), Some((100, 150)));
+        assert_eq!(size(600, 900, None), Some((600, 900)));
+        assert!(decode(b"not a picture".to_vec(), Some((10, 10))).is_none());
+    }
+
+    #[test]
+    fn memory_forgets_the_least_used() {
+        let tex = decode(png(10, 10), None);
+        let mut m = Memory::default();
+        for k in ["a", "b", "c", "d"] {
+            m.insert(k.into(), tex.clone(), 1600);
+        }
+        assert!(m.get("a").is_some());
+        m.insert("e".into(), tex, 1600);
+        assert!(m.get("a").is_some() && m.get("e").is_some());
+        assert!(m.get("b").is_none() && m.get("c").is_none());
+        assert_eq!(m.bytes, 1200);
+    }
+
+    /// `cargo test -p rusted --release decode_cost -- --ignored --nocapture`:
+    /// what a library picture costs, on this PC's saved ones.
+    #[test]
+    #[ignore]
+    fn decode_cost() {
+        let files: Vec<Vec<u8>> = std::fs::read_dir(cache_dir()).unwrap().flatten().filter_map(|f| std::fs::read(f.path()).ok()).filter(|b| image::load_from_memory(b).is_ok_and(|i| i.height() > i.width())).take(100).collect();
+        for cover in [None, Some((300, 450))] {
+            let start = std::time::Instant::now();
+            let bytes: usize = files.iter().map(|b| Memory::size(&decode(b.clone(), cover))).sum();
+            println!("{} pictures, {cover:?}: {:.1} ms and {} KB each", files.len(), start.elapsed().as_secs_f64() * 1000.0 / files.len() as f64, bytes / files.len() / 1024);
+        }
+    }
 
     #[test]
     fn only_steam_hosts_over_https() {

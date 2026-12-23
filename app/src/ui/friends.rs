@@ -87,6 +87,7 @@ pub fn build(ctx: &Rcx) -> Rc<Friends> {
 
     let messages = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_start(12).margin_end(12).margin_top(12).margin_bottom(12).valign(gtk::Align::End).build();
     let scroller = gtk::ScrolledWindow::builder().child(&messages).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
+    util::smooth_wheel(&scroller);
     let typing = gtk::Label::builder().xalign(0.0).css_classes(["dim-label", "caption"]).margin_start(14).build();
     let entry = gtk::Entry::builder().placeholder_text("Message").hexpand(true).build();
     let send = gtk::Button::builder().icon_name("document-send-symbolic").tooltip_text("Send").css_classes(["suggested-action", "circular"]).build();
@@ -100,7 +101,7 @@ pub fn build(ctx: &Rcx) -> Rc<Friends> {
     chat.append(&scroller);
     chat.append(&typing);
     chat.append(&compose);
-    let pane = gtk::Stack::new();
+    let pane = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).build();
     pane.add_named(&adw::StatusPage::builder().icon_name("user-available-symbolic").title("Pick a friend to chat").build(), Some("none"));
     pane.add_named(&chat, Some("chat"));
 
@@ -184,6 +185,7 @@ pub fn build(ctx: &Rcx) -> Rc<Friends> {
     let render = {
         let (ctx, messages, scroller, chat_name, chat_status, chat_avatar, join, typing, current, groups) =
             (ctx.clone(), messages.clone(), scroller.clone(), chat_name.clone(), chat_status.clone(), chat_avatar.clone(), join.clone(), typing.clone(), current.clone(), groups.clone());
+        let shown = Cell::new((None, 0));
         move || {
             let Some(target) = current.get() else { return };
             while let Some(c) = messages.first_child() {
@@ -223,6 +225,12 @@ pub fn build(ctx: &Rcx) -> Rc<Friends> {
             }
             if messages.first_child().is_none() {
                 messages.append(&gtk::Label::builder().label("No messages yet. Say hi!").css_classes(["dim-label"]).build());
+            }
+            // One more message in the same chat: it pops in.
+            let n = messages.observe_children().n_items();
+            let before = shown.replace((Some(target), n));
+            if before.0 == Some(target) && n == before.1 + 1 {
+                messages.last_child().inspect(|m| m.add_css_class("rise-in"));
             }
             // Scroll to the newest after layout.
             let s = scroller.clone();

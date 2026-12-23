@@ -52,6 +52,7 @@ pub fn build(ctx: &Rcx, id: AppId) -> adw::NavigationPage {
         let (wl, wt) = (logo.downgrade(), title.downgrade());
         images::load(&model::art::logo(id), move |t| {
             if let (Some(l), Some(ti)) = (wl.upgrade(), wt.upgrade()) {
+                l.add_css_class("fade-in");
                 l.set_visible(t.is_some());
                 ti.set_visible(t.is_none());
                 l.set_paintable(t.as_ref());
@@ -124,7 +125,7 @@ pub fn build(ctx: &Rcx, id: AppId) -> adw::NavigationPage {
     let achv_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     achv_group.add(&achv_list);
 
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["rise-in"]).build();
     if header_first {
         let top = gtk::Box::new(gtk::Orientation::Vertical, 0);
         top.append(&title_box);
@@ -491,13 +492,25 @@ fn primary(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Rc<Ui>) {
         return;
     }
     match installed(ctx, id) {
-        Some(g) if g.state == InstallState::UpdateRequired => queue_install(ctx, id, String::new()),
         Some(g) => {
-            ui.status.set_label("Starting…");
-            ctx.send(Command::Launch { app_id: id, install_dir: g.install_dir.clone(), args: LaunchArgs::default() });
+            if g.state != InstallState::UpdateRequired {
+                ui.status.set_label("Starting…");
+            }
+            start(ctx, id);
         }
         None => confirm_install(ctx, id, page, ui),
     }
+}
+
+/// Play an installed game, or update it first when it needs that. False when
+/// it isn't installed.
+pub fn start(ctx: &Rcx, id: AppId) -> bool {
+    match installed(ctx, id) {
+        Some(g) if g.state == InstallState::UpdateRequired => queue_install(ctx, id, String::new()),
+        Some(g) => ctx.send(Command::Launch { app_id: id, install_dir: g.install_dir, args: LaunchArgs::default() }),
+        None => return false,
+    }
+    true
 }
 
 fn confirm_install(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Rc<Ui>) {

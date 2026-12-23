@@ -133,6 +133,16 @@ Steam library elsewhere, allow its folder:
 flatpak override --user --filesystem=/path/to/library io.github.scenegore.Rusted
 ```
 
+Game shortcuts Steam made start in Steam. To make them start in Rusted (and
+`--undo` to go back):
+
+```sh
+scripts/shortcuts.sh          # again after Steam adds new ones
+```
+
+They run `rusted --play <app id>`, which shows the game's page and starts it
+once you're signed in, in the Rusted that's open if there is one.
+
 Native Linux games that save elsewhere in your home folder keep separate saves
 in the Flatpak (`~/.var/app/io.github.scenegore.Rusted`). Games that need the
 official Steam client open through `steam://` links, which is untested so far.

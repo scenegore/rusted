@@ -111,7 +111,80 @@ pub fn render_blocks(blocks: &[store::html::Block], into: &gtk::Box) {
 }
 
 pub fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
-    gtk::ScrolledWindow::builder().child(child).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build()
+    let s = gtk::ScrolledWindow::builder().child(child).hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).build();
+    smooth_wheel(&s);
+    s
+}
+
+/// The part of the way left that a wheel scroll covers in `dt` seconds: quick
+/// at first, then easing out, the same at any frame rate.
+fn glide(left: f64, dt: f64) -> f64 {
+    if left.abs() < 0.5 { left } else { left * (1.0 - (-dt / 0.07).exp()) }
+}
+
+/// Glide to where a mouse wheel's clicks lead instead of jumping there.
+/// Touchpads and touch screens already scroll smoothly and stay as they are,
+/// and so does everything when the system's animations are off.
+pub fn smooth_wheel(s: &gtk::ScrolledWindow) {
+    use gtk::{gdk, glib::Propagation};
+    use std::{cell::Cell, rc::Rc};
+
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    wheel.set_propagation_phase(gtk::PropagationPhase::Capture);
+    // Pixels still to go, and the last frame's time while gliding.
+    let left = Rc::new(Cell::new(0.0f64));
+    let last: Rc<Cell<Option<i64>>> = Rc::default();
+    let weak = s.downgrade();
+    wheel.connect_scroll(move |c, _, dy| {
+        let Some(s) = weak.upgrade() else { return Propagation::Proceed };
+        if c.unit() != gdk::ScrollUnit::Wheel || !s.settings().is_gtk_enable_animations() {
+            left.set(0.0);
+            return Propagation::Proceed;
+        }
+        // Shift scrolls sideways; a menu opened from the page scrolls itself.
+        let menu = c.current_event().and_then(|e| e.surface()) != s.native().and_then(|n| n.surface());
+        if dy == 0.0 || menu || c.current_event_state().intersects(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::CONTROL_MASK) {
+            return Propagation::Proceed;
+        }
+        let adj = s.vadjustment();
+        let (v, page) = (adj.value(), adj.page_size());
+        let before = if left.get() * dy < 0.0 { 0.0 } else { left.get() };
+        // One click goes as far as GTK's own.
+        let to = (v + before + dy * page.powf(2.0 / 3.0)).clamp(adj.lower(), (adj.upper() - page).max(adj.lower()));
+        left.set(to - v);
+        if to == v {
+            return Propagation::Proceed;
+        }
+        if last.get().is_none() {
+            last.set(Some(0));
+            let (left, last) = (left.clone(), last.clone());
+            s.add_tick_callback(move |s, clock| {
+                let now = clock.frame_time();
+                let dt = match last.replace(Some(now)) {
+                    Some(t) if t > 0 => (now - t) as f64 / 1e6,
+                    _ => 1.0 / 60.0,
+                };
+                let step = glide(left.get(), dt);
+                left.set(left.get() - step);
+                let adj = s.vadjustment();
+                adj.set_value(adj.value() + step);
+                if left.get() == 0.0 {
+                    last.set(None);
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+        Propagation::Stop
+    });
+    s.add_controller(wheel);
+}
+
+/// Fade between tabs, where libadwaita can (1.7 and later).
+pub fn fade_tabs(stack: &adw::ViewStack) {
+    if stack.find_property("enable-transitions").is_some() {
+        stack.set_property("enable-transitions", true);
+    }
 }
 
 /// A clamp with the usual margins, for content pages.
@@ -122,6 +195,20 @@ pub fn clamp(child: &impl IsA<gtk::Widget>, width: i32) -> adw::Clamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wheel_glides_to_the_end_at_any_frame_rate() {
+        let run = |dt: f64, time: f64| {
+            let mut left = 100.0;
+            for _ in 0..(time / dt).round() as u32 {
+                left -= glide(left, dt);
+            }
+            left
+        };
+        assert!((run(1.0 / 60.0, 0.1) - run(1.0 / 240.0, 0.1)).abs() < 1e-6);
+        assert_eq!(run(1.0 / 60.0, 0.5), 0.0);
+        assert_eq!(run(1.0 / 144.0, 0.5), 0.0);
+    }
 
     #[test]
     fn formats_sizes_and_playtime() {
