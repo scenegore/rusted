@@ -78,11 +78,16 @@ pub struct Config {
     /// Rusted: per-game launch options in Steam's syntax
     /// (`VAR=1 gamemoderun %command% -args`).
     pub launch_options: BTreeMap<AppId, String>,
+    /// Rusted: the runner ProtonDB's reports used most for each game (set by
+    /// the interface once that runner is here). Used unless a game is forced.
+    pub suggested: BTreeMap<AppId, String>,
+    /// Rusted: follow `suggested` at all.
+    pub protondb: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { default: String::new(), other_titles: true, games: BTreeMap::new(), no_wine_offer: false, dxvk: true, launch_options: BTreeMap::new() }
+        Self { default: String::new(), other_titles: true, games: BTreeMap::new(), no_wine_offer: false, dxvk: true, launch_options: BTreeMap::new(), suggested: BTreeMap::new(), protondb: true }
     }
 }
 
@@ -528,7 +533,9 @@ fn bundle_version(app: &Path) -> Option<String> {
 /// one found. `None` when none of those is on this computer.
 pub fn runner_for(app_id: AppId, cfg: &Config, found: &[Runner]) -> Option<Runner> {
     let by_id = |id: &str| found.iter().find(|r| r.id == id).cloned();
-    cfg.games.get(&app_id).and_then(|id| by_id(id)).or_else(|| by_id(&cfg.default)).or_else(|| found.first().cloned())
+    // Rusted: the player's choice for the game, then ProtonDB's, then the default.
+    let suggested = cfg.protondb.then(|| cfg.suggested.get(&app_id)).flatten();
+    cfg.games.get(&app_id).and_then(|id| by_id(id)).or_else(|| suggested.and_then(|id| by_id(id))).or_else(|| by_id(&cfg.default)).or_else(|| found.first().cloned())
 }
 
 // ------------------------------------------------------- what installs
@@ -605,6 +612,17 @@ pub fn installed_platform(app_id: AppId, install_dir: &Path) -> Option<String> {
     (!source.is_empty() && source != model::THIS_OS).then_some(source)
 }
 
+/// Rusted: a game with a Windows version and none for Linux.
+pub fn windows_only(app: &OwnedApp) -> bool {
+    cfg!(target_os = "linux") && app.runs_on("windows") && !app.runs_on("linux")
+}
+
+/// Rusted: [`installed_platform`], also for installs the official Linux
+/// client made: it leaves the override out for games with no Linux version.
+pub fn platform_of(app: &OwnedApp, install_dir: &Path) -> Option<String> {
+    installed_platform(app.app_id, install_dir).or_else(|| windows_only(app).then(|| "windows".to_string()))
+}
+
 // ---------------------------------------------------------- prefixes
 
 /// Where a game's Wine prefix lives for one runner:
@@ -630,7 +648,11 @@ pub fn crossover_bottle() -> Option<PathBuf> {
 pub fn prefix_for(runner: &Runner, app_id: AppId) -> Option<PathBuf> {
     match runner.kind {
         Kind::CrossOver => crossover_bottle(),
-        Kind::Wine | Kind::Proton | Kind::Umu => Some(prefix(app_id, &runner.id)),
+        Kind::Wine => Some(prefix(app_id, &runner.id)),
+        // Rusted: one per game for every Proton, like Steam's compatdata, so
+        // changing version keeps saves. Unlike plain Wine, the `proton` script
+        // can also take a prefix back to an older version.
+        Kind::Proton | Kind::Umu => Some(prefix(app_id, "proton")),
     }
 }
 
@@ -639,13 +661,14 @@ pub fn prefix_for(runner: &Runner, app_id: AppId) -> Option<PathBuf> {
 /// `crossover`.
 pub fn wine_user_dir(prefix: &Path) -> PathBuf {
     let users = prefix.join("drive_c").join("users");
+    // Rusted: Proton always names the Windows user `steamuser`. The first
+    // cloud sync asks before the prefix exists, so don't look for the folder.
+    if cfg!(target_os = "linux") {
+        return users.join("steamuser");
+    }
     let me = std::env::var("USER").ok().filter(|u| !u.is_empty());
     if let Some(me) = me.as_ref().filter(|u| users.join(u).is_dir()) {
         return users.join(me);
-    }
-    // Rusted: Proton prefixes always name the Windows user `steamuser`.
-    if users.join("steamuser").is_dir() {
-        return users.join("steamuser");
     }
     if users.join("crossover").is_dir() {
         return users.join("crossover");
@@ -658,7 +681,7 @@ pub fn wine_user_dir(prefix: &Path) -> PathBuf {
 
 /// The Wine prefix of an installed Windows version (Steam Play), if this is one.
 pub fn installed_prefix(app: &OwnedApp, install_dir: &Path) -> Option<PathBuf> {
-    if !SUPPORTED || installed_platform(app.app_id, install_dir).is_none() {
+    if !SUPPORTED || platform_of(app, install_dir).is_none() {
         return None;
     }
     let runner = runner_for(app.app_id, &load(), &runners())?;
@@ -993,6 +1016,29 @@ mod tests {
         let custom = scan(&[], Some(root.join("Wine Devel.app")));
         assert!(custom.iter().any(|r| r.id == "custom" && r.wine.ends_with("bin/wine")));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn proton_saves_belong_to_steamuser() {
+        // Before the prefix exists, and with another user's folder in it.
+        let pfx = std::env::temp_dir().join(format!("rusted-user-dir-{}", std::process::id()));
+        let want = pfx.join("drive_c/users/steamuser");
+        assert_eq!(wine_user_dir(&pfx), want);
+        std::fs::create_dir_all(pfx.join("drive_c/users").join(std::env::var("USER").unwrap_or_else(|_| "me".into()))).unwrap();
+        assert_eq!(wine_user_dir(&pfx), want);
+        let _ = std::fs::remove_dir_all(&pfx);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn official_installs_of_windows_games_count_as_windows() {
+        let dir = std::env::temp_dir().join("rusted-no-such-library/steamapps/common/Game");
+        let app = |os: &str| OwnedApp { app_id: 9, os_list: os.into(), ..Default::default() };
+        assert_eq!(platform_of(&app("windows"), &dir).as_deref(), Some("windows"));
+        assert_eq!(platform_of(&app("windows,linux"), &dir), None);
+        assert_eq!(platform_of(&app(""), &dir), None);
+        assert_eq!(platform_of(&app("linux"), &dir), None);
     }
 
     #[test]

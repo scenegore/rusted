@@ -111,7 +111,12 @@ impl Ctx {
                 s.auto_login = None;
                 s.save();
             }
-            Event::DownloadFinished { .. } | Event::GameStopped { .. } | Event::VerifyFinished { .. } => self.reload_local(),
+            // It may have been a Proton build.
+            Event::DownloadFinished { .. } => {
+                client::compat::rescan();
+                self.reload_local();
+            }
+            Event::GameStopped { .. } | Event::VerifyFinished { .. } => self.reload_local(),
             // Cloud "off" lists every game, so it needs the library.
             Event::Apps(_) if !self.settings.borrow().cloud => self.send_settings(),
             Event::Error(msg) => self.toast(msg),

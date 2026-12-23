@@ -17,6 +17,28 @@ pub fn build(app: &adw::Application) {
     stack.add_named(&shell, Some("main"));
     stack.set_visible_child_name("login");
     toasts.set_child(Some(&stack));
+    // The engine crashed: say so instead of a window that silently stops working.
+    {
+        let w = window.downgrade();
+        gtk::glib::spawn_future_local(async move {
+            while let Some(msg) = crate::rt::next_crash().await {
+                let Some(w) = w.upgrade() else { break };
+                let d = adw::AlertDialog::builder()
+                    .heading("Rusted's connection to Steam crashed")
+                    .body(format!("Signing in, downloads and chat will stop working until you restart Rusted. Please report this:\n\n{msg}"))
+                    .build();
+                d.add_responses(&[("ok", "Keep open"), ("quit", "Quit Rusted")]);
+                d.set_response_appearance("quit", adw::ResponseAppearance::Destructive);
+                let ww = w.clone();
+                d.connect_response(None, move |_, r| {
+                    if r == "quit" {
+                        ww.close();
+                    }
+                });
+                d.present(Some(&w));
+            }
+        });
+    }
     window.set_content(Some(&toasts));
 
     let st = stack.clone();
@@ -25,6 +47,16 @@ pub fn build(app: &adw::Application) {
         Event::LoggedOut { .. } | Event::LoginFailed(_) => st.set_visible_child_name("login"),
         _ => {}
     });
+
+    // Steam Cloud's answers, whichever page the game was started from.
+    {
+        let (weak, w) = (std::rc::Rc::downgrade(&ctx), window.downgrade());
+        ctx.listen(move |e| {
+            if let (Event::CloudReport { report, held_launch }, Some(c), Some(w)) = (e, weak.upgrade(), w.upgrade()) {
+                super::game::cloud_report(&c, &w, report, held_launch.clone());
+            }
+        });
+    }
 
     // Sign in again by itself to the account used last time.
     let (auto, ask) = {

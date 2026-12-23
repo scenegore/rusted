@@ -27,3 +27,7 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
 async-channel = "2"
 open.workspace = true
+# GE-Proton downloads: checked against the release's SHA-512, then unpacked.
+sha2 = "0.10"
+flate2.workspace = true
+tar = "0.4"

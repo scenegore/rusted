@@ -104,6 +104,9 @@ pub fn build(ctx: &Rcx) -> Rc<Community> {
 
 fn profile_view(ctx: &Rcx, id: SteamId) -> gtk::Widget {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    if let Some(url) = util::address_bar(ctx, &format!("https://steamcommunity.com/profiles/{id}")) {
+        body.append(&url);
+    }
     let avatar = adw::Avatar::new(96, None, true);
     let name = gtk::Label::builder().xalign(0.0).css_classes(["title-1"]).wrap(true).build();
     let sub = gtk::Label::builder().xalign(0.0).css_classes(["dim-label"]).wrap(true).build();

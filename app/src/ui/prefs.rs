@@ -8,20 +8,6 @@ use adw::prelude::*;
 use client::compat;
 use gtk::glib;
 
-/// libadwaita's accent colors, then "follow the system".
-const ACCENTS: &[(&str, Option<&str>)] = &[
-    ("System", None),
-    ("Blue", Some("#3584e4")),
-    ("Teal", Some("#2190a4")),
-    ("Green", Some("#3a944a")),
-    ("Yellow", Some("#c88800")),
-    ("Orange", Some("#ed5b00")),
-    ("Red", Some("#e62d42")),
-    ("Pink", Some("#d56199")),
-    ("Purple", Some("#9141ac")),
-    ("Slate", Some("#6f8396")),
-];
-
 const LANGUAGES: &[(&str, &str)] = &[
     ("English", "english"),
     ("Deutsch", "german"),
@@ -96,21 +82,31 @@ fn appearance(ctx: &Rcx) -> adw::PreferencesPage {
     }
     group.add(&scheme);
 
-    let accent_names: Vec<&str> = ACCENTS.iter().map(|(n, _)| *n).collect();
-    let accent = adw::ComboRow::builder().title("Accent color").model(&gtk::StringList::new(&accent_names)).build();
+    // "Theme default", "System", then libadwaita's colors; or a custom one.
+    let mut accent_names = vec!["Theme default", "System"];
+    accent_names.extend(theme::ACCENTS.iter().map(|(n, _)| *n));
+    let accent = adw::ComboRow::builder().title("Accent color").subtitle("Theme default uses the theme's own, or your desktop's").model(&gtk::StringList::new(&accent_names)).build();
     let custom = adw::EntryRow::builder().title("Custom accent (#rrggbb)").show_apply_button(true).build();
     let cur = ctx.settings.borrow().accent.clone();
-    match ACCENTS.iter().position(|(_, h)| *h == cur.as_deref()) {
-        Some(i) => accent.set_selected(i as u32),
-        None => {
-            accent.set_selected(0);
-            custom.set_text(cur.as_deref().unwrap_or(""));
-        }
+    match cur.as_deref() {
+        None => accent.set_selected(0),
+        Some("system") => accent.set_selected(1),
+        Some(hex) => match theme::ACCENTS.iter().position(|(_, h)| *h == hex) {
+            Some(i) => accent.set_selected(i as u32 + 2),
+            None => {
+                accent.set_selected(0);
+                custom.set_text(hex);
+            }
+        },
     }
     {
         let (c, custom) = (ctx.clone(), custom.clone());
         accent.connect_selected_notify(move |r| {
-            let v = ACCENTS.get(r.selected() as usize).and_then(|(_, h)| h.map(str::to_string));
+            let v = match r.selected() {
+                0 => None,
+                1 => Some("system".to_string()),
+                i => theme::ACCENTS.get(i as usize - 2).map(|(_, h)| h.to_string()),
+            };
             custom.set_text("");
             save_and_apply(&c, |s| s.accent = v);
         });
@@ -130,6 +126,9 @@ fn appearance(ctx: &Rcx) -> adw::PreferencesPage {
     group.add(&accent);
     group.add(&custom);
     page.add(&group);
+
+    page.add(&tweaks_group(ctx));
+    page.add(&millennium_group(ctx));
 
     let files = adw::PreferencesGroup::builder()
         .title("Your themes")
@@ -165,6 +164,91 @@ fn appearance(ctx: &Rcx) -> adw::PreferencesPage {
     lib.add(&size);
     page.add(&lib);
     page
+}
+
+/// Millennium-style tweaks: on/off ones as switches, the rest as choices.
+fn tweaks_group(ctx: &Rcx) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title("Tweaks").description("The same tweaks as Millennium's Adwaita theme, where Rusted has something they apply to").build();
+    for t in theme::TWEAKS {
+        let cur = theme::tweak(&ctx.settings.borrow(), t.key).to_string();
+        let key = t.key;
+        let set = {
+            let c = ctx.clone();
+            move |v: &str| {
+                let v = v.to_string();
+                save_and_apply(&c, |s| {
+                    s.tweaks.insert(key.to_string(), v);
+                })
+            }
+        };
+        if t.options.len() == 2 && t.options.contains(&"yes") && t.options.contains(&"no") {
+            let row = adw::SwitchRow::builder().title(t.title).active(cur == "yes").build();
+            if !t.subtitle.is_empty() {
+                row.set_subtitle(t.subtitle);
+            }
+            row.connect_active_notify(move |r| set(if r.is_active() { "yes" } else { "no" }));
+            group.add(&row);
+        } else {
+            let row = adw::ComboRow::builder().title(t.title).model(&gtk::StringList::new(t.options)).build();
+            if !t.subtitle.is_empty() {
+                row.set_subtitle(t.subtitle);
+            }
+            row.set_selected(t.options.iter().position(|o| *o == cur).unwrap_or(0) as u32);
+            let opts = t.options;
+            row.connect_selected_notify(move |r| {
+                if let Some(v) = opts.get(r.selected() as usize) {
+                    set(v);
+                }
+            });
+            group.add(&row);
+        }
+    }
+    group
+}
+
+/// Millennium: what's installed, what Rusted can use, and copying its settings.
+fn millennium_group(ctx: &Rcx) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title("Millennium")
+        .description("Millennium themes are made for the official client's web pages. Their color themes show up in the Theme list above, and their tweaks match the ones here; other styling can't carry over to Rusted's native interface.")
+        .build();
+    let themes = crate::millennium::themes();
+    if themes.is_empty() {
+        group.add(&adw::ActionRow::builder().title("No Millennium themes found").subtitle("Looked in the official Steam client's millennium/themes folder").build());
+        return group;
+    }
+    for t in &themes {
+        let row = adw::ActionRow::builder().title(glib::markup_escape_text(&t.name)).build();
+        if t.usable {
+            let n = t.colors.len();
+            row.set_subtitle(&format!("{n} color theme{} in the Theme list", if n == 1 { "" } else { "s" }));
+            row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
+        } else {
+            row.set_subtitle("Only styles Steam's web pages: nothing Rusted can use");
+        }
+        group.add(&row);
+    }
+    let import = adw::ButtonRow::builder().title("Use Millennium's current look").start_icon_name("document-import-symbolic").build();
+    {
+        let c = ctx.clone();
+        import.connect_activated(move |b| {
+            let mut s = c.settings.borrow().clone();
+            match theme::import_millennium(&mut s) {
+                Ok(what) => {
+                    s.save();
+                    theme::apply(&s);
+                    *c.settings.borrow_mut() = s;
+                    c.toast(&format!("Took Millennium's {what}. Reopen Settings to see them here."));
+                    if let Some(d) = b.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>() {
+                        d.close();
+                    }
+                }
+                Err(e) => c.toast(&e),
+            }
+        });
+    }
+    group.add(&import);
+    group
 }
 
 fn steam_play(ctx: &Rcx) -> adw::PreferencesPage {
@@ -204,6 +288,26 @@ fn steam_play(ctx: &Rcx) -> adw::PreferencesPage {
         });
     }
     group.add(&default);
+
+    let pdb = adw::SwitchRow::builder()
+        .title("Use ProtonDB's most used version")
+        .subtitle("Looks a game up on protondb.com when you open its page, and prefers what most players there use over the default. A tool you force in a game's Properties always wins.")
+        .active(cfg.protondb)
+        .build();
+    {
+        let c = ctx.clone();
+        pdb.connect_active_notify(move |r| {
+            let mut cfg = compat::load();
+            cfg.protondb = r.is_active();
+            if let Err(e) = compat::save(&cfg) {
+                c.toast(&format!("Couldn't save: {e}"));
+            }
+            for id in cfg.suggested.keys() {
+                client::forget_launch_mode(*id);
+            }
+        });
+    }
+    group.add(&pdb);
     page.add(&group);
 
     let found = adw::PreferencesGroup::builder().title("Found on this computer").build();
@@ -212,20 +316,93 @@ fn steam_play(ctx: &Rcx) -> adw::PreferencesPage {
         umu.set_subtitle("Installed: games run in the Steam Linux Runtime");
         umu.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
     } else {
-        umu.set_subtitle("Not installed. Recommended: install the umu-launcher package (Fedora: sudo dnf install umu-launcher). Without it Proton runs directly.");
+        umu.set_subtitle("Optional, not installed: Proton runs directly. umu-launcher adds the Steam Linux Runtime; get it from github.com/Open-Wine-Components/umu-launcher.");
         umu.set_subtitle_lines(4);
         umu.add_suffix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
     }
     found.add(&umu);
+    found.add(&ge_proton_row(ctx));
+    let dll = adw::ActionRow::builder().title("Steam features in Windows games").subtitle_lines(4).build();
+    match compat::windows_dll() {
+        Some(_) => {
+            dll.set_subtitle("Rusted's Windows steamclient is built: games get your account, achievements and cloud saves");
+            dll.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
+        }
+        None => {
+            dll.set_subtitle("Not built yet, so Windows games start without Steam features and many refuse to run. Build it with scripts/steamclient-win.sh.");
+            dll.add_suffix(&gtk::Image::from_icon_name("dialog-warning-symbolic"));
+        }
+    }
+    found.add(&dll);
     for r in &runners {
         let row = adw::ActionRow::builder().title(glib::markup_escape_text(&r.name)).subtitle(glib::markup_escape_text(&r.wine.to_string_lossy())).build();
         found.add(&row);
     }
     if runners.is_empty() {
-        found.add(&adw::ActionRow::builder().title("No Proton builds found").subtitle("Install umu-launcher (it downloads GE-Proton itself), or put a Proton build in ~/.local/share/Steam/compatibilitytools.d").subtitle_lines(3).build());
+        found.add(&adw::ActionRow::builder().title("No Proton builds found").subtitle("Download GE-Proton above, or put a Proton build in ~/.local/share/Steam/compatibilitytools.d").subtitle_lines(3).build());
     }
     page.add(&found);
     page
+}
+
+/// "Download GE-Proton": fetch, check and unpack the latest build, with progress.
+fn ge_proton_row(ctx: &Rcx) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title("GE-Proton")
+        .subtitle(format!("Download the latest build (about 600 MB) into {}", crate::proton::target_dir().display()))
+        .subtitle_lines(3)
+        .build();
+    let progress = gtk::ProgressBar::builder().valign(gtk::Align::Center).width_request(120).visible(false).build();
+    let button = gtk::Button::builder().label("Download").valign(gtk::Align::Center).css_classes(["suggested-action"]).sensitive(!crate::proton::running()).build();
+    row.add_suffix(&progress);
+    row.add_suffix(&button);
+    let c = ctx.clone();
+    let (wr, wp) = (row.downgrade(), progress.downgrade());
+    button.connect_clicked(move |b| {
+        b.set_sensitive(false);
+        let (tx, rx) = async_channel::unbounded();
+        {
+            let (wr, wp) = (wr.clone(), wp.clone());
+            glib::spawn_future_local(async move {
+                while let Ok(p) = rx.recv().await {
+                    match p {
+                        crate::proton::Progress::Status(s) => {
+                            if let Some(r) = wr.upgrade() {
+                                r.set_subtitle(&s);
+                            }
+                        }
+                        crate::proton::Progress::Bytes { done, total } => {
+                            if let Some(bar) = wp.upgrade() {
+                                bar.set_visible(true);
+                                bar.set_fraction(if total > 0 { done as f64 / total as f64 } else { 0.0 });
+                            }
+                            if let Some(r) = wr.upgrade() {
+                                r.set_subtitle(&format!("Downloading: {} of {}", crate::util::bytes(done), crate::util::bytes(total)));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        let (c, wr, wp, wb) = (c.clone(), wr.clone(), wp.clone(), b.downgrade());
+        crate::rt::spawn(crate::proton::install(None, tx), move |r| {
+            if let Some(bar) = wp.upgrade() {
+                bar.set_visible(false);
+            }
+            if let Some(b) = wb.upgrade() {
+                b.set_sensitive(true);
+            }
+            let msg = match &r {
+                Ok(tag) => format!("{tag} is installed. Windows games can use it."),
+                Err(e) => e.clone(),
+            };
+            if let Some(row) = wr.upgrade() {
+                row.set_subtitle(&msg);
+            }
+            c.toast(&msg);
+        });
+    });
+    row
 }
 
 fn downloads(ctx: &Rcx) -> adw::PreferencesPage {

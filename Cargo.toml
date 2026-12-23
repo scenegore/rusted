@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["vendor/vdf", "vendor/model", "vendor/local", "vendor/proto", "vendor/net", "vendor/auth", "vendor/client", "vendor/store", "vendor/depot", "vendor/voice", "app"]
+members = ["vendor/vdf", "vendor/model", "vendor/local", "vendor/proto", "vendor/net", "vendor/auth", "vendor/client", "vendor/store", "vendor/depot", "vendor/voice", "vendor/sonypad", "vendor/steamclient", "app"]
 default-members = ["app"]
 
 [workspace.package]
@@ -13,6 +13,7 @@ rust-version = "1.85"
 # Steam backend, vendored from SteamInRust @ 50dfc7e (MIT). See vendor/PROVENANCE.md.
 vdf = { path = "vendor/vdf" }
 model = { path = "vendor/model" }
+sonypad = { path = "vendor/sonypad" }
 local = { path = "vendor/local" }
 proto = { path = "vendor/proto" }
 net = { path = "vendor/net" }

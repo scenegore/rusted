@@ -2,6 +2,9 @@
 
 mod ctx;
 mod images;
+mod millennium;
+mod proton;
+mod protondb;
 mod rt;
 mod settings;
 mod theme;
@@ -17,6 +20,7 @@ fn main() -> gtk::glib::ExitCode {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("RUSTED_LOG").unwrap_or_else(|_| "warn,rusted=info,client=info".into()))
         .init();
     rt::init();
+    rt::watch_crashes();
 
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| {

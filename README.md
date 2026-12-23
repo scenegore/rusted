@@ -1,13 +1,14 @@
 # Rusted
 
 An unofficial, native Steam client written in Rust, with a GTK4 + libadwaita
-interface. Linux first (Proton through umu-launcher), with Windows and macOS
+interface. Linux first (Windows games through Proton), with Windows and macOS
 builds planned. **Not affiliated with or endorsed by Valve.** Steam is a
 trademark of Valve Corporation.
 
-> **Status: early, untested against a real account.** Everything below
-> builds and its 377 tests pass on Linux, but sign-in, downloads and launching
-> haven't been tried with a live Steam account yet. Expect rough edges.
+> **Status: early.** Signing in, the library, Steam Cloud downloads and
+> playing a Windows game through Proton with Steam features have worked with a
+> real account on Fedora, with one game so far. Uploading saves, achievements
+> and most other games haven't been tried yet. Expect rough edges.
 
 ## What's in it
 
@@ -19,6 +20,8 @@ trademark of Valve Corporation.
   progress, achievements, playtime, and how the game runs here.
 - **Properties**: Steam-style launch options, forcing a Proton build per game,
   installed files, Proton prefix, verify, uninstall.
+- **Steam Cloud**: saves sync before and after playing, and Rusted asks which
+  one to keep when they differ.
 - **Downloads**: queue with pause, resume, cancel and "download now", speed,
   time left, verification with automatic repair, speed limit settings,
   library folders.
@@ -41,7 +44,21 @@ Workshop browsing, screenshots, badges, and Windows/macOS builds.
 
 ## Themes
 
-A theme is a CSS file that sets libadwaita's CSS variables. Copy
+Built in: **Adwaita** (follows your desktop), **OLED** (pure black),
+Midnight, Nord and Paper.
+
+**Millennium**: if you use [Millennium](https://steambrew.app) with the
+official client, Rusted reads its themes. Color themes written with
+variables (all 23 of Adwaita for Steam's: OLED, Catppuccin, Dracula, Nord,
+Gruvbox, Tokyo Night…) are translated to libadwaita and appear in the theme
+list, and Millennium's current theme, color scheme, accent and tweaks are
+copied over on first start (again any time with Settings > Appearance > Use
+Millennium's current look). Tweaks Rusted applies: font, rounded corners,
+hand cursor, window button style and layout, game page header and layout,
+sign-in QR code, page addresses. Millennium themes that only restyle Steam's
+web pages can't carry over to a native interface.
+
+**Your own**: a theme is a CSS file that sets libadwaita's CSS variables. Copy
 `~/.config/rusted/themes/example.css`, change the colors, and pick it in
 Settings > Appearance:
 
@@ -64,10 +81,19 @@ Settings > Appearance:
   Pinned to one commit; Rusted's changes are listed in
   [`vendor/PROVENANCE.md`](vendor/PROVENANCE.md).
 - **Linux layer**: Windows games run in Proton. Rusted finds GE-Proton,
-  Valve's Proton builds and umu-launcher; with umu installed, games run in the
-  Steam Linux Runtime with protonfixes, and umu can download GE-Proton itself.
-  Games with anti-cheat (EAC, BattlEye, VAC) are handed to the official Steam
-  client. Launch options use Steam's syntax:
+  Valve's Proton builds and umu-launcher, and Settings > Steam Play downloads
+  the latest GE-Proton (checked against its published SHA-512). For each Windows game it reads the
+  latest [ProtonDB](https://www.protondb.com) reports and uses the Proton
+  version most players had it working with, offering to download it when it's
+  missing (turn this off in Settings > Steam Play, or force a tool in the
+  game's Properties). ProtonDB sees which games you look up. With umu
+  installed, games run in the Steam Linux Runtime. Steam features inside
+  Windows games (your account, achievements, cloud saves) come from
+  SteamInRust's Windows `steamclient64.dll`, built with
+  `scripts/steamclient-win.sh`.
+  Each game has one Proton prefix for every Proton version, so switching keeps
+  local saves. Games with anti-cheat (EAC, BattlEye, VAC) or Steam's DRM are
+  handed to the official Steam client. Launch options use Steam's syntax:
   `VAR=1 gamemoderun mangohud %command% -args`.
 - **Interface** (`app/`): GTK4 + libadwaita, with themes (Adwaita by default).
 
@@ -78,8 +104,9 @@ Needs Rust 1.85+, GTK 4.14+ and libadwaita 1.6+ development files.
 ```sh
 # Fedora
 sudo dnf install gtk4-devel libadwaita-devel openssl-devel
-# Optional, for Windows games
-sudo dnf install umu-launcher
+# For Steam features in Windows games (then run scripts/steamclient-win.sh)
+sudo dnf install mingw64-gcc mingw32-gcc \
+  rust-std-static-x86_64-pc-windows-gnu rust-std-static-i686-pc-windows-gnu
 
 cargo build --release
 # voice chat (optional) needs CMake, so leave it out of test runs

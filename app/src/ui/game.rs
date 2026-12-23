@@ -4,12 +4,13 @@
 //! installed files).
 
 use crate::ctx::{Rcx, Route};
-use crate::{images, rt, util};
+use crate::{images, proton, protondb, rt, util};
 use adw::prelude::*;
 use client::compat::{self, Plan};
 use client::{Command, Event, LaunchArgs};
 use gtk::glib;
 use model::{AppId, DownloadPhase, InstallState};
+use std::rc::Rc;
 
 struct Ui {
     play: gtk::Button,
@@ -18,6 +19,12 @@ struct Ui {
     progress: gtk::ProgressBar,
     status: gtk::Label,
     runs_with: gtk::Label,
+    /// ProtonDB's pick, and a button to get that version when it isn't here.
+    pdb: gtk::Box,
+    pdb_text: gtk::Label,
+    pdb_get: gtk::Button,
+    /// That version is downloading: its progress is in `pdb_text`.
+    pdb_busy: std::cell::Cell<bool>,
     playtime: gtk::Label,
     last: gtk::Label,
     size: gtk::Label,
@@ -32,7 +39,8 @@ pub fn build(ctx: &Rcx, id: AppId) -> adw::NavigationPage {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
     // ---- hero
-    let hero = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).height_request(280).can_shrink(true).css_classes(["game-hero"]).build();
+    // Height comes from the theme (`.game-hero`, the "Game page header" tweak).
+    let hero = gtk::Picture::builder().content_fit(gtk::ContentFit::Cover).can_shrink(true).css_classes(["game-hero"]).build();
     images::set_picture(&hero, vec![model::art::hero(id), model::art::header(id)]);
     let shade = gtk::Box::builder().css_classes(["game-hero-shade"]).build();
     let logo = gtk::Picture::builder().content_fit(gtk::ContentFit::ScaleDown).width_request(320).height_request(110).halign(gtk::Align::Start).can_shrink(true).build();
@@ -52,8 +60,20 @@ pub fn build(ctx: &Rcx, id: AppId) -> adw::NavigationPage {
     }
     let hero_overlay = gtk::Overlay::builder().child(&hero).build();
     hero_overlay.add_overlay(&shade);
-    hero_overlay.add_overlay(&title_box);
-    root.append(&hero_overlay);
+    // "Game page layout" tweak: the artwork with the title on it first, or
+    // the title and Play bar first with the artwork under them.
+    let header_first = crate::theme::tweak(&ctx.settings.borrow(), "Game details layout") == "Header first";
+    if header_first {
+        title.remove_css_class("game-hero-title");
+        title.add_css_class("title-1");
+        title_box.set_margin_start(0);
+        title_box.set_margin_bottom(0);
+        title_box.set_margin_top(18);
+        shade.set_visible(false);
+    } else {
+        hero_overlay.add_overlay(&title_box);
+        root.append(&hero_overlay);
+    }
 
     // ---- action bar
     let play = gtk::Button::builder().label("Play").css_classes(["pill", "suggested-action"]).width_request(140).build();
@@ -94,22 +114,37 @@ pub fn build(ctx: &Rcx, id: AppId) -> adw::NavigationPage {
         stats.append(c);
     }
     let runs_with = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label"]).margin_top(12).build();
+    let pdb = gtk::Box::builder().spacing(12).margin_top(4).visible(false).build();
+    let pdb_text = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label"]).build();
+    let pdb_get = gtk::Button::builder().valign(gtk::Align::Center).build();
+    pdb.append(&pdb_text);
+    pdb.append(&pdb_get);
 
     let achv_group = adw::PreferencesGroup::builder().title("Achievements").margin_top(18).visible(false).build();
     let achv_list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     achv_group.add(&achv_list);
 
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    body.append(&bar);
+    if header_first {
+        let top = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        top.append(&title_box);
+        top.append(&bar);
+        root.append(&util::clamp(&top, 1000));
+        root.append(&hero_overlay);
+        stats.set_margin_top(12);
+    } else {
+        body.append(&bar);
+    }
     body.append(&stats);
     body.append(&runs_with);
+    body.append(&pdb);
     body.append(&achv_group);
     root.append(&util::clamp(&body, 1000));
 
     let page = super::nav_page(&name, &util::scrolled(&root));
     page.set_tag(Some(&format!("game-{id}")));
 
-    let ui = std::rc::Rc::new(Ui { play, pause, cancel, progress, status, runs_with, playtime, last, size, achv, achv_list, achv_group, menu });
+    let ui = std::rc::Rc::new(Ui { play, pause, cancel, progress, status, runs_with, playtime, last, size, achv, achv_list, achv_group, menu, pdb, pdb_text, pdb_get, pdb_busy: Default::default() });
     build_menu(ctx, id, &ui, &page);
     refresh(ctx, id, &ui);
 
@@ -128,6 +163,14 @@ pub fn build(ctx: &Rcx, id: AppId) -> adw::NavigationPage {
     {
         let c = ctx.clone();
         ui.cancel.connect_clicked(move |_| c.send(Command::CancelDownload { app_id: id }));
+    }
+    {
+        let (c, wui) = (ctx.clone(), Rc::downgrade(&ui));
+        ui.pdb_get.connect_clicked(move |_| {
+            if let (Some(ui), Some(p)) = (wui.upgrade(), protondb::pick(id)) {
+                get_proton(&c, id, &p.version, &ui);
+            }
+        });
     }
     {
         let c = ctx.clone();
@@ -152,6 +195,7 @@ pub fn build(ctx: &Rcx, id: AppId) -> adw::NavigationPage {
                 Event::Download(d) => d.app_id == id,
                 Event::DownloadFinished { app_id, .. } | Event::GameStarted { app_id } | Event::GameStopped { app_id } | Event::LaunchMode { app_id, .. } | Event::FirstTimeSetup { app_id, .. } | Event::VerifyFinished { app_id, .. } | Event::CloudSyncing { app_id } | Event::DownloadStopped { app_id } => *app_id == id,
                 Event::Achievements { app_id, .. } => *app_id == id,
+                Event::CloudReport { report, .. } => report.app_id == id,
                 Event::DownloadQueue(_) | Event::PlayerGames { .. } | Event::Apps(_) => true,
                 _ => false,
             };
@@ -167,7 +211,7 @@ fn installed(ctx: &Rcx, id: AppId) -> Option<model::InstalledGame> {
     ctx.local.borrow().games.iter().find(|g| g.app_id == id).cloned()
 }
 
-fn refresh(ctx: &Rcx, id: AppId, ui: &Ui) {
+fn refresh(ctx: &Rcx, id: AppId, ui: &Rc<Ui>) {
     let game = installed(ctx, id);
     let st = ctx.state.borrow();
     let dl = st.downloads.get(&id).filter(|d| !matches!(d.phase, DownloadPhase::Done | DownloadPhase::Failed)).cloned();
@@ -189,6 +233,10 @@ fn refresh(ctx: &Rcx, id: AppId, ui: &Ui) {
         ui.play.remove_css_class("suggested-action");
         ui.play.add_css_class("destructive-action");
         status = "Running".into();
+    } else if st.cloud_syncing.contains(&id) {
+        ui.play.set_label("Syncing…");
+        ui.play.set_sensitive(false);
+        status = "Syncing saves with Steam Cloud".into();
     } else if let Some((done, total, what)) = setup.filter(|s| s.1 > 0) {
         ui.play.set_label("Setting up…");
         ui.play.set_sensitive(false);
@@ -259,6 +307,9 @@ fn refresh(ctx: &Rcx, id: AppId, ui: &Ui) {
     // How it runs here.
     let app = st.apps.as_ref().and_then(|a| a.get(&id)).cloned();
     drop(st);
+    if let Some(app) = &app {
+        show_protondb(ctx, id, app, game.as_ref(), ui);
+    }
     let runs = match (&app, &game) {
         (Some(app), Some(g)) => match client::launch_mode_cached(app, &g.install_dir) {
             client::LaunchMode::Compat { runner, .. } => format!("Runs with {runner}{}", if compat::linux_umu() { " through umu-launcher" } else { "" }),
@@ -271,6 +322,87 @@ fn refresh(ctx: &Rcx, id: AppId, ui: &Ui) {
         _ => String::new(),
     };
     ui.runs_with.set_label(&runs);
+}
+
+/// ProtonDB's pick: ask for it, use it, and offer to get that version.
+fn show_protondb(ctx: &Rcx, id: AppId, app: &model::OwnedApp, game: Option<&model::InstalledGame>, ui: &Rc<Ui>) {
+    if ui.pdb_busy.get() {
+        return;
+    }
+    let cfg = compat::load();
+    // Only for games Proton runs here, with no tool forced.
+    let wanted = compat::SUPPORTED
+        && cfg.protondb
+        && !cfg.games.contains_key(&id)
+        && match game {
+            Some(g) => compat::platform_of(app, &g.install_dir).as_deref() == Some("windows") && !matches!(client::launch_mode_cached(app, &g.install_dir), client::LaunchMode::OfficialSteam { .. }),
+            None => plan_text(app).0 == "windows",
+        };
+    let pick = if wanted { protondb::pick(id) } else { None };
+    ui.pdb.set_visible(pick.is_some());
+    match pick {
+        Some(p) => {
+            let here = protondb::apply(id, &p);
+            ui.pdb_text.set_label(&p.summary());
+            ui.pdb_get.set_label(&format!("Get {}", p.version.name()));
+            ui.pdb_get.set_visible(!here);
+        }
+        None if wanted => {
+            let (c, wui) = (ctx.clone(), Rc::downgrade(ui));
+            protondb::look_up(id, move || {
+                if let Some(ui) = wui.upgrade() {
+                    refresh(&c, id, &ui);
+                }
+            });
+        }
+        None => {}
+    }
+}
+
+/// Download the Proton version ProtonDB's players use: GE-Proton from its
+/// releases, Valve's as the Steam tool it is.
+fn get_proton(ctx: &Rcx, id: AppId, version: &protondb::Version, ui: &Rc<Ui>) {
+    let protondb::Version::Ge(tag) = version else {
+        let tool = {
+            let st = ctx.state.borrow();
+            let queued = |t: &AppId| st.download_queue.contains(t) || st.downloads.get(t).is_some_and(|d| !matches!(d.phase, DownloadPhase::Done | DownloadPhase::Failed));
+            let tool = st.apps.as_ref().and_then(|a| a.values().find(|a| version.is_app(&a.name)).map(|a| a.app_id));
+            tool.map(|t| (t, queued(&t)))
+        };
+        match tool {
+            Some((_, true)) => ctx.toast(&format!("{} is already downloading", version.name())),
+            Some((tool, false)) => queue_install(ctx, tool, String::new()),
+            None => ctx.toast(&format!("{} isn't in your Steam library's tools", version.name())),
+        }
+        return;
+    };
+    if ui.pdb_busy.replace(true) {
+        return;
+    }
+    ui.pdb.set_visible(true);
+    ui.pdb_get.set_visible(false);
+    let (tx, rx) = async_channel::unbounded();
+    let (wui, name) = (Rc::downgrade(ui), tag.clone());
+    glib::spawn_future_local(async move {
+        while let Ok(p) = rx.recv().await {
+            let Some(ui) = wui.upgrade() else { break };
+            ui.pdb_text.set_label(&match p {
+                proton::Progress::Status(s) => s,
+                proton::Progress::Bytes { done, total } => format!("Downloading {name}: {} of {}", util::bytes(done), util::bytes(total)),
+            });
+        }
+    });
+    let (c, wui) = (ctx.clone(), Rc::downgrade(ui));
+    rt::spawn(proton::install(Some(tag.clone()), tx), move |r| {
+        match r {
+            Ok(tag) => c.toast(&format!("{tag} is installed")),
+            Err(e) => c.toast(&e),
+        }
+        if let Some(ui) = wui.upgrade() {
+            ui.pdb_busy.set(false);
+            refresh(&c, id, &ui);
+        }
+    });
 }
 
 /// What would be installed, as (`os` for the request, words for the player).
@@ -297,6 +429,42 @@ fn pretty_os() -> &'static str {
     }
 }
 
+/// Steam Cloud's answer: say what went wrong, and let the player choose when
+/// a save changed both here and in the cloud (a launch waits for that).
+pub fn cloud_report(ctx: &Rcx, window: &impl IsA<gtk::Widget>, report: &model::CloudReport, held: Option<LaunchArgs>) {
+    let id = report.app_id;
+    let name = ctx.state.borrow().app_name(id).unwrap_or("The game").to_string();
+    if report.conflicts.is_empty() {
+        if let Some((_, why)) = report.errors.first() {
+            ctx.toast(&format!("{name}: saves couldn't be synced with Steam Cloud: {why}"));
+        }
+        return;
+    }
+    let Some(game) = installed(ctx, id) else { return };
+    let local = report.conflicts.iter().map(|c| c.local_time).max().unwrap_or(0);
+    let cloud = report.conflicts.iter().map(|c| c.cloud_time).max().unwrap_or(0);
+    let wait = if held.is_some() { "The game starts once you choose." } else { "Nothing was changed yet." };
+    let body = format!(
+        "{name} has different saves on this computer and in Steam Cloud.\n\nThis computer: changed {}\nSteam Cloud: changed {}\n\n{wait} The save you don't choose gets replaced.",
+        util::ago(local),
+        util::ago(cloud)
+    );
+    let d = adw::AlertDialog::new(Some("Which save do you want?"), Some(&body));
+    d.add_responses(&[("cancel", "Decide later"), ("local", "Use this computer's"), ("cloud", "Use Steam Cloud's")]);
+    d.set_close_response("cancel");
+    let c = ctx.clone();
+    let names: Vec<String> = report.conflicts.iter().map(|x| x.name.clone()).collect();
+    d.connect_response(None, move |_, r| {
+        let (keep_local, keep_cloud) = match r {
+            "local" => (names.clone(), Vec::new()),
+            "cloud" => (Vec::new(), names.clone()),
+            _ => return,
+        };
+        c.send(Command::CloudSync { app_id: id, install_dir: game.install_dir.clone(), mode: client::cloud::Mode::Sync, keep_local, keep_cloud, then_launch: held.clone() });
+    });
+    d.present(Some(window));
+}
+
 fn fill_achievements(list: &gtk::ListBox, items: &[model::Achievement]) {
     let mut items: Vec<&model::Achievement> = items.iter().collect();
     items.sort_by_key(|a| (!a.unlocked, std::cmp::Reverse(a.unlock_time)));
@@ -316,7 +484,7 @@ fn fill_achievements(list: &gtk::ListBox, items: &[model::Achievement]) {
 }
 
 /// The big button: Play, Stop, Update or Install.
-fn primary(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Ui) {
+fn primary(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Rc<Ui>) {
     let playing = ctx.state.borrow().playing == Some(id);
     if playing {
         ctx.send(Command::StopGame { app_id: id });
@@ -328,24 +496,33 @@ fn primary(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Ui) {
             ui.status.set_label("Starting…");
             ctx.send(Command::Launch { app_id: id, install_dir: g.install_dir.clone(), args: LaunchArgs::default() });
         }
-        None => confirm_install(ctx, id, page),
+        None => confirm_install(ctx, id, page, ui),
     }
 }
 
-fn confirm_install(ctx: &Rcx, id: AppId, page: &adw::NavigationPage) {
+fn confirm_install(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Rc<Ui>) {
     let Some(app) = ctx.state.borrow().apps.as_ref().and_then(|a| a.get(&id)).cloned() else {
         ctx.toast("The library is still loading, try again in a moment");
         return;
     };
     let (os, what) = plan_text(&app);
     let (_, library) = ctx.install_target();
-    let body = format!("{what}\n\nInstall into {}", library.display());
+    // ProtonDB's pick comes along when it isn't here yet (the row shows only when it applies).
+    let missing = protondb::pick(id).filter(|_| ui.pdb.is_visible() && !ui.pdb_busy.get()).map(|p| p.version).filter(|v| v.installed().is_none());
+    let extra = missing.as_ref().map(|v| format!("\n\nAlso downloads {}, which most players on ProtonDB use for it.", v.name())).unwrap_or_default();
+    let body = format!("{what}{extra}\n\nInstall into {}", library.display());
     let d = adw::AlertDialog::new(Some(&format!("Install {}?", app.name)), Some(&body));
     d.add_responses(&[("cancel", "Cancel"), ("install", "Install")]);
     d.set_response_appearance("install", adw::ResponseAppearance::Suggested);
     d.set_default_response(Some("install"));
-    let c = ctx.clone();
-    d.connect_response(Some("install"), move |_, _| queue_install(&c, id, os.clone()));
+    let (c, ui) = (ctx.clone(), ui.clone());
+    d.connect_response(Some("install"), move |_, _| {
+        // First in the queue, so it's there when the game is.
+        if let Some(v) = &missing {
+            get_proton(&c, id, v, &ui);
+        }
+        queue_install(&c, id, os.clone());
+    });
     d.present(Some(page));
 }
 

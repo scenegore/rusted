@@ -345,6 +345,9 @@ fn app_page(ctx: &Rcx, nav: &adw::NavigationView, id: AppId) -> adw::NavigationP
     stack.add_named(&util::loading("Loading…"), Some("loading"));
     let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
     stack.add_named(&util::scrolled(&util::clamp(&body, 1000)), Some("page"));
+    if let Some(url) = util::address_bar(ctx, &format!("https://store.steampowered.com/app/{id}/")) {
+        body.append(&url);
+    }
     let title = ctx.state.borrow().app_name(id).unwrap_or("Store").to_string();
     let page = super::nav_page(&title, &stack);
     page.set_tag(Some(&format!("store-{id}")));

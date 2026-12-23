@@ -6,7 +6,9 @@ The crates in this folder come from **SteamInRust**
 [`LICENSE-SteamInRust`](LICENSE-SteamInRust).
 
 Crates taken: `auth`, `client`, `depot`, `local`, `model`, `net`, `proto`,
-`store`, `vdf`, `voice`. None of them depend on a UI toolkit. They were read
+`store`, `vdf`, `voice`, plus `steamclient` (the Windows `steamclient64.dll`
+that gives games run with Proton their Steam features, unchanged) and
+`sonypad` (a dependency of it, unchanged). None of them depend on a UI toolkit. They were read
 for where they connect (Valve hosts, plus optional IsThereAnyDeal and
 currency-rate lookups), how they keep secrets (OS keyring), and what their
 build scripts do (protobuf codegen only) before being added.
@@ -24,4 +26,10 @@ Every change is marked with a `Rusted` comment in the code.
 | `client/src/launch.rs` | On Linux, Windows games with anti-cheat or Steam DRM go to the official client. Launch options apply to native games too. Linux error messages. |
 | `client/src/cloud.rs`, tests in `compat.rs` / `launch.rs` | Test expectations for Linux. |
 | `client/src/store.rs`, `client/src/launch.rs` | Config folder and keyring entries use Rusted's own id (`io.github.scenegore.Rusted`), so they never mix with a SteamInRust install. |
+| `client/src/store.rs` | Keyring calls run on a plain thread: the pure-Rust Secret Service backend blocks on its own runtime, which panicked inside the engine's tokio threads (every sign-in failed). |
+| `client/src/compat.rs`, `client/src/launch.rs` | ProtonDB's pick per game (`suggested`, `protondb` in the Steam Play settings), and `forget_mode` to show a change at once. |
+| `client/src/compat.rs` | One Proton prefix per game instead of one per version, like Steam, so changing version keeps local saves. |
+| `client/src/compat.rs`, `launch.rs`, `session.rs`, `download.rs` | On Linux, games with no Linux version always count as the Windows version: the official client doesn't record it in the manifest. |
+| `client/src/launch.rs` | Turns off Proton's `lsteamclient` redirect for games started with our `steamclient64.dll`, which it otherwise takes over. |
+| `client/src/compat.rs` | Saves in a Proton prefix are always `steamuser`'s, also before the prefix is made (the first cloud sync put them in another user's folder). |
 | `client/src/compat.rs` | `linux_umu()`: whether umu-launcher is installed, for the interface. |

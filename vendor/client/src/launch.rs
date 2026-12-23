@@ -43,7 +43,7 @@ pub enum LaunchMode {
 /// files, the executable's bitness), so callers should cache it.
 pub fn mode(app: &OwnedApp, install_dir: &Path) -> LaunchMode {
     if crate::compat::SUPPORTED {
-        if let Some(os) = crate::compat::installed_platform(app.app_id, install_dir) {
+        if let Some(os) = crate::compat::platform_of(app, install_dir) {
             return compat_mode(app, install_dir, &os, &crate::compat::load(), &crate::compat::runners());
         }
     }
@@ -133,6 +133,13 @@ fn mode_lookup(key: &(AppId, PathBuf)) -> Option<(bool, LaunchMode)> {
 
 fn mode_store(key: (AppId, PathBuf), m: LaunchMode) {
     MODE_CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(key, (Instant::now(), m));
+}
+
+/// Rusted: forget what's remembered for a game (its runner choice changed).
+pub fn forget_mode(app_id: AppId) {
+    if let Some(cache) = MODE_CACHE.lock().unwrap().as_mut() {
+        cache.retain(|(id, _), _| *id != app_id);
+    }
 }
 
 /// Work the mode out on a background thread (once at a time per game).
@@ -587,6 +594,13 @@ pub fn spawn_compat(app: &OwnedApp, install_dir: &Path, args: &LaunchArgs, how: 
                 .env("SteamEnv", "1")
                 .env("SteamAppUser", how.account)
                 .env("SteamUser", how.account);
+            // Rusted: Proton's Wine sends every call into a DLL named
+            // `steamclient(64).dll` to the official Linux client instead
+            // (lsteamclient), so ours was never reached: "unable to
+            // initialize Steam API". This is its switch for that.
+            if matches!(runner.kind, compat::Kind::Proton | compat::Kind::Umu) {
+                cmd.env("PROTON_DISABLE_LSTEAMCLIENT", "1");
+            }
             if let Some(log) = std::env::var_os("STEAMINRUST_STEAMCLIENT_LOG") {
                 cmd.env(crate::ipc::protocol::ENV_LOG, windows_path(Path::new(&log)));
             }

@@ -132,3 +132,13 @@ mod tests {
         assert_eq!(playtime(90), "1.5 hours");
     }
 }
+
+/// The page's web address, for the "Show page addresses" tweak: a
+/// selectable line (copyable), or nothing when the tweak is off.
+pub fn address_bar(ctx: &crate::ctx::Rcx, url: &str) -> Option<gtk::Widget> {
+    if crate::theme::tweak(&ctx.settings.borrow(), "Show URL") != "yes" {
+        return None;
+    }
+    let l = gtk::Label::builder().label(url).selectable(true).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["caption", "dim-label", "monospace"]).build();
+    Some(l.upcast())
+}

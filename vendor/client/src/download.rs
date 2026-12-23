@@ -309,7 +309,11 @@ pub async fn run(
     }
     let old = installed_manifests(&req);
     let on_disk: HashSet<u32> = old.iter().map(|(d, _)| *d).collect();
-    let os = target_os(&req);
+    let mut os = target_os(&req);
+    // Rusted: see `windows_only` (the official client's installs aren't marked).
+    if os == model::THIS_OS && crate::compat::windows_only(&app) {
+        os = "windows".into();
+    }
     let depots = pick_depots_for(&os, &app, &owned, &req, &on_disk);
     if depots.is_empty() {
         return Err(format!("{} has no downloadable content for {}", app.name, os_name(&os)));

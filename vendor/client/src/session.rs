@@ -3742,7 +3742,7 @@ impl Online {
         let ui_language = crate::ipc::steam_ui_language().unwrap_or_else(|| "english".into());
         let me = self.personas.get(&self.me);
         // A Windows game under Wine (Steam Play) reads Mac folders as Wine's `Z:` drive.
-        let wine = crate::compat::SUPPORTED && crate::compat::installed_platform(app_id, &install_dir).is_some();
+        let wine = crate::compat::SUPPORTED && self.apps.get(&app_id).is_some_and(|a| crate::compat::platform_of(a, &install_dir).is_some());
         let path = |p: &std::path::Path| if wine { crate::compat::windows_path(p) } else { p.to_string_lossy().into_owned() };
         let steam_root = self.steam_root.clone().unwrap_or_else(|| store::config_dir().join("steam"));
         Session {

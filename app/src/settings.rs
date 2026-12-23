@@ -17,7 +17,8 @@ pub struct Settings {
     /// Theme id: "adwaita" (built in) or a theme file's id.
     pub theme: String,
     pub color_scheme: ColorScheme,
-    /// Accent color override (#rrggbb); `None` follows the system.
+    /// Accent color: `None` the theme's own (the desktop's for themes
+    /// without one), "system" the desktop's, or a color (#rrggbb).
     pub accent: Option<String>,
     /// Account signed in last; signed in again at start.
     pub auto_login: Option<String>,
@@ -34,6 +35,10 @@ pub struct Settings {
     pub download_concurrency: u32,
     /// Sync saves with Steam Cloud.
     pub cloud: bool,
+    /// Look tweaks by name (see `theme::TWEAKS`); missing means default.
+    pub tweaks: std::collections::BTreeMap<String, String>,
+    /// Millennium's theme and tweaks were copied over once already.
+    pub millennium_imported: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +55,8 @@ impl Default for Settings {
             download_limit_kbps: 0,
             download_concurrency: 8,
             cloud: true,
+            tweaks: Default::default(),
+            millennium_imported: false,
         }
     }
 }

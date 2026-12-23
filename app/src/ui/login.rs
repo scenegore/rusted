@@ -49,7 +49,19 @@ pub fn build(ctx: &Rcx, window: &adw::ApplicationWindow) -> gtk::Widget {
     qr_hint.set_xalign(0.5);
     qr_box.append(&qr_pic);
     qr_box.append(&qr_hint);
-    modes.add_titled(&qr_box, Some("qr"), "QR code");
+    let qr_page = modes.add_titled(&qr_box, Some("qr"), "QR code");
+    // "Sign-in QR code" tweak: blurred until the pointer is over it, or no QR tab.
+    match crate::theme::tweak(&ctx.settings.borrow(), "Login QR code") {
+        "Show on Hover" => {
+            qr_pic.add_css_class("qr-hover");
+            qr_hint.set_label("Open the Steam Mobile app, tap the shield, and scan this code. Point at it to reveal it.");
+        }
+        "Hide" => {
+            qr_page.set_visible(false);
+            switcher.set_visible(false);
+        }
+        _ => {}
+    }
     content.append(&modes);
 
     let error = crate::util::text("", &["error"]);

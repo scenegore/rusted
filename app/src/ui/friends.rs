@@ -158,7 +158,7 @@ pub fn build(ctx: &Rcx) -> Rc<Friends> {
                 if g.unread {
                     row.add_suffix(&gtk::Image::from_icon_name("mail-unread-symbolic"));
                 }
-                let r = gtk::ListBoxRow::builder().child(&row).build();
+                let r: gtk::ListBoxRow = row.upcast();
                 r.set_widget_name(&format!("{}|g{}|{}", Section::Groups as u8, g.id, Section::Groups.title()));
                 rows.push((Section::Groups, g.name.to_lowercase(), r));
             }
@@ -410,7 +410,7 @@ fn person_row(ctx: &Rcx, id: SteamId, name: &str, status: &str, section: Section
     if unread > 0 {
         row.add_suffix(&gtk::Label::builder().label(unread.to_string()).css_classes(["capsule-badge"]).valign(gtk::Align::Center).build());
     }
-    let r = gtk::ListBoxRow::builder().child(&row).build();
+    let r: gtk::ListBoxRow = row.upcast();
     r.set_widget_name(&format!("{}|{id}|{}", section as u8, section.title()));
     r
 }

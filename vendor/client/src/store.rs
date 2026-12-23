@@ -366,19 +366,30 @@ mod secrets {
         }
     }
 
+    /// Rusted patch: the pure-Rust Secret Service backend blocks on its own
+    /// async runtime, which panics inside the engine's tokio threads. Every
+    /// keyring call runs on a short-lived plain thread instead.
+    fn off_runtime<T: Send>(f: impl FnOnce() -> keyring::Result<T> + Send) -> keyring::Result<T> {
+        std::thread::scope(|s| s.spawn(f).join().unwrap_or_else(|_| Err(keyring::Error::PlatformFailure("keyring thread panicked".into()))))
+    }
+
     /// (refresh token, Steam Guard data).
     pub fn load(account: &str) -> keyring::Result<(Option<String>, Option<String>)> {
-        Ok((get("refresh-token", account)?, get("guard-data", account)?))
+        off_runtime(|| Ok((get("refresh-token", account)?, get("guard-data", account)?)))
     }
 
     pub fn save(acc: &SavedAccount) -> keyring::Result<()> {
-        set("refresh-token", &acc.account_name, Some(&acc.refresh_token))?;
-        set("guard-data", &acc.account_name, acc.guard_data.as_deref())
+        off_runtime(|| {
+            set("refresh-token", &acc.account_name, Some(&acc.refresh_token))?;
+            set("guard-data", &acc.account_name, acc.guard_data.as_deref())
+        })
     }
 
     pub fn delete(account: &str) -> keyring::Result<()> {
-        set("refresh-token", account, None)?;
-        set("guard-data", account, None)
+        off_runtime(|| {
+            set("refresh-token", account, None)?;
+            set("guard-data", account, None)
+        })
     }
 }
 
@@ -451,5 +462,29 @@ mod tests {
         assert_eq!(std::fs::metadata(&fb).unwrap().permissions().mode() & 0o777, 0o700);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Rusted: the keyring works from inside the engine's runtime (it used to
+/// panic there). Touches the real keyring, so it only runs when asked:
+/// `cargo test -p client keyring_inside_runtime -- --ignored`.
+#[cfg(test)]
+mod keyring_runtime_test {
+    #[test]
+    #[ignore]
+    fn keyring_inside_runtime() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            tokio::spawn(async {
+                let acc = super::SavedAccount { account_name: "rusted-selftest".into(), steam_id: 0, persona_name: String::new(), avatar_hash: None, refresh_token: "dummy".into(), guard_data: None };
+                super::secrets::save(&acc).expect("save");
+                let (token, _) = super::secrets::load("rusted-selftest").expect("load");
+                assert_eq!(token.as_deref(), Some("dummy"));
+                super::secrets::delete("rusted-selftest").expect("delete");
+                assert_eq!(super::secrets::load("rusted-selftest").expect("load").0, None);
+            })
+            .await
+            .unwrap();
+        });
     }
 }
