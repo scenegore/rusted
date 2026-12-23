@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Rusted
+GenericName=Game Library
+Comment=Play and manage your Steam games
+Exec=rusted
+Icon=io.github.scenegore.Rusted
+Terminal=false
+Categories=Game;
+Keywords=steam;games;proton;library;
+StartupNotify=true

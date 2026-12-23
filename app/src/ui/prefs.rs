@@ -139,7 +139,7 @@ fn appearance(ctx: &Rcx) -> adw::PreferencesPage {
     open.connect_activated(|_| {
         let dir = theme::themes_dir();
         let _ = std::fs::create_dir_all(&dir);
-        local::open_folder(&dir);
+        crate::util::open_folder(&dir);
     });
     files.add(&open);
     let reload = adw::ActionRow::builder().title("Reload the current theme").subtitle("After editing its file").activatable(true).build();
@@ -462,7 +462,7 @@ fn downloads(ctx: &Rcx) -> adw::PreferencesPage {
         let row = adw::ActionRow::builder().title(glib::markup_escape_text(&l.to_string_lossy())).activatable(true).build();
         row.add_suffix(&gtk::Image::from_icon_name("folder-open-symbolic"));
         let p = l.clone();
-        row.connect_activated(move |_| local::open_folder(&p));
+        row.connect_activated(move |_| crate::util::open_folder(&p));
         libs.add(&row);
     }
     let add = adw::ButtonRow::builder().title("Add a library folder…").start_icon_name("list-add-symbolic").build();

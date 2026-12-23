@@ -1,0 +1,77 @@
+# Built with scripts/flatpak.sh, which first makes the Windows Steam DLLs.
+id: io.github.scenegore.Rusted
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: rusted
+
+# Proton is partly 32-bit: these are the same extensions Steam's Flatpak uses.
+add-extensions:
+  org.freedesktop.Platform.Compat.i386:
+    directory: lib/i386-linux-gnu
+    version: '26.08'
+  org.freedesktop.Platform.GL32:
+    directory: lib/i386-linux-gnu/GL
+    version: '1.4'
+    versions: 26.08;26.08-extra;1.4
+    subdirectories: true
+    no-autodownload: true
+    autodelete: false
+    add-ld-path: lib
+    merge-dirs: vulkan/icd.d;glvnd/egl_vendor.d;egl/egl_external_platform.d;OpenCL/vendors;lib/dri;lib/d3d;lib/gbm;vulkan/explicit_layer.d;vulkan/implicit_layer.d
+    download-if: active-gl-driver
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  # Proton's windows are X11 ones.
+  - --socket=x11
+  - --socket=pulseaudio
+  # Graphics card and controllers.
+  - --device=all
+  # 32-bit programs.
+  - --allow=multiarch
+  # Settings, Proton prefixes and local saves, shared with a non-Flatpak Rusted.
+  - --filesystem=xdg-config/rusted:create
+  # Games and Proton builds, shared with the official Steam client.
+  - --filesystem=xdg-data/Steam:create
+  - --filesystem=~/.steam:ro
+  - --filesystem=xdg-config/millennium:ro
+  # What native games write elsewhere in the home folder is kept in ~/.var/app.
+  - --persist=.
+  # Saved sign-ins.
+  - --talk-name=org.freedesktop.secrets
+
+cleanup-commands:
+  - mkdir -p /app/lib/i386-linux-gnu/GL
+
+modules:
+  - name: rusted
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/rusted/cargo
+      # Cargo downloads the crates Cargo.lock pins by checksum.
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release --locked -p rusted
+      - install -Dm755 target/release/rusted /app/lib/rusted/rusted
+      - install -Dm755 flatpak/rusted.sh /app/bin/rusted
+      - install -Dm644 -t /app/lib/rusted/windows windows/*.dll
+      - install -Dm644 flatpak/ld.so.conf /app/etc/ld.so.conf
+      - install -Dm644 -t /app/share/applications data/io.github.scenegore.Rusted.desktop
+      - install -Dm644 -t /app/share/metainfo data/io.github.scenegore.Rusted.metainfo.xml
+      - install -Dm644 -t /app/share/icons/hicolor/scalable/apps data/io.github.scenegore.Rusted.svg
+      - install -Dm644 -t /app/share/licenses/io.github.scenegore.Rusted LICENSE vendor/LICENSE-SteamInRust
+    sources:
+      - type: dir
+        path: ..
+        skip: [target, .git, .flatpak-builder]
+      - type: dir
+        path: ../target/release/windows
+        dest: windows

@@ -113,6 +113,30 @@ cargo build --release
 cargo test --workspace --exclude voice
 ```
 
+### Flatpak
+
+Builds Rusted with its Windows Steam DLLs and installs it for your user, with
+an app menu entry. It needs the MinGW packages above, and flatpak-builder or
+`org.flatpak.Builder` from Flathub:
+
+```sh
+scripts/flatpak.sh            # run it again to update
+scripts/flatpak.sh --bundle   # also writes target/rusted.flatpak to share
+```
+
+The sandbox sees Rusted's settings (`~/.config/rusted`, shared with a
+non-Flatpak Rusted; don't run both at once), `~/.local/share/Steam`, the
+keyring and Millennium's settings, not the rest of your home folder. For a
+Steam library elsewhere, allow its folder:
+
+```sh
+flatpak override --user --filesystem=/path/to/library io.github.scenegore.Rusted
+```
+
+Native Linux games that save elsewhere in your home folder keep separate saves
+in the Flatpak (`~/.var/app/io.github.scenegore.Rusted`). Games that need the
+official Steam client open through `steam://` links, which is untested so far.
+
 Saved sign-ins are kept in your desktop's keyring (Secret Service), never in
 plain files.
 

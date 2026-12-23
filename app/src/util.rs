@@ -142,3 +142,18 @@ pub fn address_bar(ctx: &crate::ctx::Rcx, url: &str) -> Option<gtk::Widget> {
     let l = gtk::Label::builder().label(url).selectable(true).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::Middle).css_classes(["caption", "dim-label", "monospace"]).build();
     Some(l.upcast())
 }
+
+/// Show a folder in the file manager. A Flatpak has to ask the desktop to,
+/// which shows it inside the folder it's in.
+pub fn open_folder(path: &std::path::Path) {
+    if !client::in_flatpak() {
+        local::open_folder(path);
+        return;
+    }
+    let p = path.to_path_buf();
+    gtk::FileLauncher::new(Some(&gtk::gio::File::for_path(path))).open_containing_folder(None::<&gtk::Window>, None::<&gtk::gio::Cancellable>, move |r| {
+        if let Err(e) = r {
+            tracing::warn!("couldn't show {}: {e}", p.display());
+        }
+    });
+}

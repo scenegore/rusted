@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.scenegore.Rusted</id>
+  <name>Rusted</name>
+  <summary>Play and manage your Steam games</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.scenegore">
+    <name>scenegore</name>
+  </developer>
+  <description>
+    <p>An unofficial, native Steam client written in Rust. It installs and plays your Steam games, with Windows games running through Proton, and has the store, friends and chat, and the community built in.</p>
+    <p>Not affiliated with or endorsed by Valve. Steam is a trademark of Valve Corporation.</p>
+  </description>
+  <launchable type="desktop-id">io.github.scenegore.Rusted.desktop</launchable>
+  <url type="homepage">https://github.com/scenegore/rusted</url>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="money-purchasing">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="0.1.0" date="2026-12-23"/>
+  </releases>
+</component>

@@ -589,7 +589,7 @@ fn build_menu(ctx: &Rcx, id: AppId, ui: &std::rc::Rc<Ui>, page: &adw::Navigation
         folder.connect_clicked(move |_| {
             pop2.popdown();
             if let Some(g) = installed(&c, id) {
-                local::open_folder(&g.install_dir);
+                crate::util::open_folder(&g.install_dir);
             }
         });
     }
@@ -702,7 +702,7 @@ fn properties(ctx: &Rcx, id: AppId, parent: &adw::NavigationPage) {
         let loc = adw::ActionRow::builder().title("Location").subtitle(glib::markup_escape_text(&g.install_dir.to_string_lossy())).activatable(true).build();
         loc.add_suffix(&gtk::Image::from_icon_name("folder-open-symbolic"));
         let dir = g.install_dir.clone();
-        loc.connect_activated(move |_| local::open_folder(&dir));
+        loc.connect_activated(move |_| crate::util::open_folder(&dir));
         group.add(&loc);
         group.add(&adw::ActionRow::builder().title("Size on disk").subtitle(util::bytes(g.size_on_disk)).build());
         let (build, branch) = local::manage::installed_build(&g);
@@ -710,7 +710,7 @@ fn properties(ctx: &Rcx, id: AppId, parent: &adw::NavigationPage) {
         if let Some(prefix) = client::compat::installed_prefix(&ctx.state.borrow().apps.as_ref().and_then(|a| a.get(&id)).cloned().unwrap_or_default(), &g.install_dir) {
             let row = adw::ActionRow::builder().title("Proton prefix").subtitle(glib::markup_escape_text(&prefix.to_string_lossy())).activatable(true).build();
             row.add_suffix(&gtk::Image::from_icon_name("folder-open-symbolic"));
-            row.connect_activated(move |_| local::open_folder(&prefix));
+            row.connect_activated(move |_| crate::util::open_folder(&prefix));
             group.add(&row);
         }
         page.add(&group);

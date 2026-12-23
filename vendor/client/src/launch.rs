@@ -1075,6 +1075,21 @@ fn wait_until(limit: Duration, mut f: impl FnMut() -> bool) -> bool {
     f()
 }
 
+/// Rusted: running as a Flatpak?
+pub fn in_flatpak() -> bool {
+    Path::new("/.flatpak-info").exists()
+}
+
+/// Rusted: Steam's link that starts a game, with its arguments if any.
+fn steam_url(app_id: AppId, args: &LaunchArgs, connect: &[String]) -> String {
+    let all: Vec<String> = split_args(&args.user).into_iter().chain(connect.iter().cloned()).collect();
+    if all.is_empty() {
+        return format!("steam://rungameid/{app_id}");
+    }
+    let text: String = all.join(" ").bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    format!("steam://run/{app_id}//{text}/")
+}
+
 /// Run a game through the official client (started with `-silent` if it
 /// isn't running) and block until the game closes. `started` is called once
 /// Steam reports the game running. `steam_id` is the SteamInRust account:
@@ -1093,6 +1108,23 @@ pub fn run_through_steam(app_id: AppId, args: &LaunchArgs, steam_id: u64, offlin
     }
     let _restore = RestoreLogin;
     let _launch = SteamLaunch::begin();
+    // Rusted: from inside a Flatpak, Steam can't be started or seen as a
+    // process; the desktop opens its links, and it starts itself if needed.
+    if in_flatpak() {
+        let url = steam_url(app_id, args, &connect);
+        let opened = quiet(Command::new("xdg-open").arg(url)).status().is_ok_and(|s| s.success());
+        if !opened {
+            return Err("This game runs through the official Steam client, and it couldn't be opened. Install Steam, sign in, then press Play again.".into());
+        }
+        if !wait_until(Duration::from_secs(600), || app_running(app_id)) {
+            return Err("Steam didn't start the game. Check the Steam window for a message.".into());
+        }
+        started();
+        while app_running(app_id) {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        return Ok(());
+    }
     let exe = steam_exe().ok_or_else(|| "This game uses anti-cheat and runs through the official Steam client, which isn't installed. Install Steam from store.steampowered.com, sign in, then press Play again.".to_string())?;
     if offline && !steam_running() && remembered_account(steam_id).is_none() {
         return Err("This game uses anti-cheat and runs through the official Steam client. Steam can only start offline for an account it remembers: sign in to Steam once with \"Remember me\" while online.".into());
@@ -2108,5 +2140,15 @@ mod tests {
             launch_index: None,
         };
         assert!(spawn(&app_obj, &dir, &malicious).is_err());
+    }
+}
+
+#[cfg(test)]
+mod flatpak_tests {
+    #[test]
+    fn steam_links_carry_arguments() {
+        let args = |user: &str| super::LaunchArgs { user: user.into(), ..Default::default() };
+        assert_eq!(super::steam_url(730, &args(""), &[]), "steam://rungameid/730");
+        assert_eq!(super::steam_url(730, &args("-novid /x"), &["+connect".into()]), "steam://run/730//-novid%20%2Fx%20%2Bconnect/");
     }
 }
