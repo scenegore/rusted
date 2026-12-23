@@ -133,6 +133,10 @@ Steam library elsewhere, allow its folder:
 flatpak override --user --filesystem=/path/to/library io.github.scenegore.Rusted
 ```
 
+Don't keep the official Steam client open on the same account while you play in
+Rusted: Steam signs one of the two out. Rusted asks you to close it first. It
+isn't needed for Rusted, except for games that only run through it.
+
 Game shortcuts Steam made start in Steam. To make them start in Rusted (and
 `--undo` to go back):
 

@@ -493,7 +493,7 @@ fn primary(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Rc<Ui>) {
     }
     match installed(ctx, id) {
         Some(g) => {
-            if g.state != InstallState::UpdateRequired {
+            if g.state != InstallState::UpdateRequired && !steam_in_the_way(ctx, id, &g) {
                 ui.status.set_label("Starting…");
             }
             start(ctx, id);
@@ -507,10 +507,42 @@ fn primary(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Rc<Ui>) {
 pub fn start(ctx: &Rcx, id: AppId) -> bool {
     match installed(ctx, id) {
         Some(g) if g.state == InstallState::UpdateRequired => queue_install(ctx, id, String::new()),
-        Some(g) => ctx.send(Command::Launch { app_id: id, install_dir: g.install_dir, args: LaunchArgs::default() }),
+        Some(g) => launch(ctx, &g, LaunchArgs::default()),
         None => return false,
     }
     true
+}
+
+/// Is the official client open while this game would run without it?
+fn steam_in_the_way(ctx: &Rcx, id: AppId, game: &model::InstalledGame) -> bool {
+    let official = ctx.state.borrow().apps.as_ref().and_then(|a| a.get(&id)).is_some_and(|a| matches!(client::launch_mode_cached(a, &game.install_dir), client::LaunchMode::OfficialSteam { .. }));
+    !official && client::official_steam_open()
+}
+
+/// Start a game. With the official client open, ask to close that first:
+/// Steam would sign one of the two out.
+pub fn launch(ctx: &Rcx, game: &model::InstalledGame, args: LaunchArgs) {
+    let id = game.app_id;
+    let go = Command::Launch { app_id: id, install_dir: game.install_dir.clone(), args: args.clone() };
+    if !steam_in_the_way(ctx, id, game) {
+        ctx.send(go);
+        return;
+    }
+    let d = adw::AlertDialog::new(
+        Some("Close Steam first"),
+        Some("The official Steam client is open. While a game runs, Steam signs one of the two out if they use the same account, and both could sync the same saves.\n\nExit Steam from its own menu (Steam → Exit; closing its window can leave it running), then play."),
+    );
+    d.add_responses(&[("cancel", "Cancel"), ("anyway", "Play anyway"), ("retry", "I closed it")]);
+    d.set_response_appearance("retry", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("retry"));
+    let (c, game) = (ctx.clone(), game.clone());
+    d.connect_response(None, move |_, r| match r {
+        // Asks again if it's still there.
+        "retry" => launch(&c, &game, args.clone()),
+        "anyway" => c.send(go.clone()),
+        _ => {}
+    });
+    d.present(ctx.dialog_parent().as_ref());
 }
 
 fn confirm_install(ctx: &Rcx, id: AppId, page: &adw::NavigationPage, ui: &Rc<Ui>) {

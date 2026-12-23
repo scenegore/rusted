@@ -33,5 +33,6 @@ Every change is marked with a `Rusted` comment in the code.
 | `client/src/launch.rs` | Turns off Proton's `lsteamclient` redirect for games started with our `steamclient64.dll`, which it otherwise takes over. |
 | `client/src/compat.rs` | Saves in a Proton prefix are always `steamuser`'s, also before the prefix is made (the first cloud sync put them in another user's folder). |
 | `client/src/launch.rs`, `client/src/compat_linux.rs` | Stop closes everything in a Proton game's prefix: Wine's processes leave the process group that was stopped before. |
+| `client/src/launch.rs` | `official_steam_open()` and `used_elsewhere()`, to explain when the official client and Rusted sign each other out. |
 | `client/src/launch.rs` | In a Flatpak, games for the official client open through `steam://` links. |
 | `client/src/compat.rs` | `linux_umu()`: whether umu-launcher is installed, for the interface. |

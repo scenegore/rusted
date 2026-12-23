@@ -1056,6 +1056,31 @@ fn steam_running() -> bool {
     win::reg_dword(ACTIVE, "pid").is_some_and(win::is_steam_process)
 }
 
+/// Rusted: is the official client open? On the same account it and Rusted get
+/// each other signed out: it notices Proton games too and reports them as its
+/// own. On Linux by the pipe it listens on, which also works from inside a
+/// Flatpak, where its process can't be seen.
+pub fn official_steam_open() -> bool {
+    #[cfg(target_os = "linux")]
+    return std::env::var_os("HOME").is_some_and(|h| pipe_has_reader(&Path::new(&h).join(".steam/steam.pipe")));
+    #[cfg(not(target_os = "linux"))]
+    steam_running()
+}
+
+/// Opening a pipe to write without waiting only works while someone reads it.
+#[cfg(target_os = "linux")]
+fn pipe_has_reader(pipe: &Path) -> bool {
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+    const O_NONBLOCK: i32 = 0o4000;
+    std::fs::metadata(pipe).is_ok_and(|m| m.file_type().is_fifo()) && std::fs::OpenOptions::new().write(true).custom_flags(O_NONBLOCK).open(pipe).is_ok()
+}
+
+/// Rusted: did Steam end the session because the account is used elsewhere?
+/// `reason` is [`crate::Event::LoggedOut`]'s.
+pub fn used_elsewhere(reason: &str) -> bool {
+    reason == net::eresult::describe(net::eresult::LOGGED_IN_ELSEWHERE, "")
+}
+
 fn signed_in() -> bool {
     steam_running() && win::reg_dword(ACTIVE, "ActiveUser").unwrap_or(0) != 0
 }
@@ -2145,6 +2170,24 @@ mod tests {
 
 #[cfg(test)]
 mod flatpak_tests {
+    #[test]
+    fn a_pipe_with_a_reader_is_an_open_steam() {
+        let dir = std::env::temp_dir().join(format!("rusted-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("steam.pipe");
+        assert!(!super::pipe_has_reader(&pipe));
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        assert!(!super::pipe_has_reader(&pipe));
+        // Read and write, so that opening it doesn't wait for the other end.
+        let reader = std::fs::OpenOptions::new().read(true).write(true).open(&pipe).unwrap();
+        assert!(super::pipe_has_reader(&pipe));
+        drop(reader);
+        assert!(!super::pipe_has_reader(&pipe));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(super::used_elsewhere("Logged in from another location"));
+        assert!(!super::used_elsewhere("Logged out"));
+    }
+
     #[test]
     fn steam_links_carry_arguments() {
         let args = |user: &str| super::LaunchArgs { user: user.into(), ..Default::default() };

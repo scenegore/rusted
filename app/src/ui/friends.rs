@@ -331,7 +331,7 @@ pub fn build(ctx: &Rcx) -> Rc<Friends> {
             let (Some(app_id), Some(connect)) = (p.game_app_id, p.join_args()) else { return };
             let game = c.local.borrow().games.iter().find(|g| g.app_id == app_id).cloned();
             match game {
-                Some(g) => c.send(Command::Launch { app_id, install_dir: g.install_dir, args: client::LaunchArgs { connect, ..Default::default() } }),
+                Some(g) => super::game::launch(&c, &g, client::LaunchArgs { connect, ..Default::default() }),
                 None => {
                     c.toast("Install the game first");
                     c.go(Route::Game(app_id));

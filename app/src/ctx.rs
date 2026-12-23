@@ -173,6 +173,11 @@ impl Ctx {
         *self.toasts.borrow_mut() = Some(o.clone());
     }
 
+    /// What dialogs that don't belong to one page open over.
+    pub fn dialog_parent(&self) -> Option<adw::ToastOverlay> {
+        self.toasts.borrow().clone()
+    }
+
     pub fn toast(&self, text: &str) {
         if let Some(o) = self.toasts.borrow().as_ref() {
             let t = adw::Toast::new(&gtk::glib::markup_escape_text(text));

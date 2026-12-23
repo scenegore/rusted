@@ -50,6 +50,18 @@ pub fn build(app: &adw::Application) -> Rcx {
 
     crate::shortcut::init(&ctx);
 
+    // Steam ended the session because of another one: say what that means.
+    {
+        let (weak, w) = (std::rc::Rc::downgrade(&ctx), window.downgrade());
+        ctx.listen(move |e| {
+            if let (Event::LoggedOut { reason }, Some(c), Some(w)) = (e, weak.upgrade(), w.upgrade()) {
+                if client::used_elsewhere(reason) {
+                    signed_out_elsewhere(&c, &w);
+                }
+            }
+        });
+    }
+
     // Steam Cloud's answers, whichever page the game was started from.
     {
         let (weak, w) = (std::rc::Rc::downgrade(&ctx), window.downgrade());
@@ -72,4 +84,24 @@ pub fn build(app: &adw::Application) -> Rcx {
     }
     window.present();
     ctx
+}
+
+fn signed_out_elsewhere(ctx: &Rcx, window: &adw::ApplicationWindow) {
+    let body = if client::official_steam_open() {
+        "The official Steam client is open on this PC. When a game runs, Steam signs one of the two out if they use the same account.\n\nExit Steam from its own menu (Steam → Exit), then sign in again."
+    } else {
+        "Steam says this account is being used somewhere else, such as Steam on another PC or device. It can only play in one place at a time.\n\nClose the game or Steam there, then sign in again."
+    };
+    let d = adw::AlertDialog::new(Some("Steam signed you out"), Some(body));
+    d.add_responses(&[("close", "Close"), ("again", "Sign in again")]);
+    d.set_response_appearance("again", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("again"));
+    let c = ctx.clone();
+    d.connect_response(Some("again"), move |_, _| {
+        let account = c.settings.borrow().auto_login.clone();
+        if let Some(account) = account {
+            c.send(Command::LoginSaved { account });
+        }
+    });
+    d.present(Some(window));
 }
