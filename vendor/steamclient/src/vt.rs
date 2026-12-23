@@ -33,19 +33,32 @@ const CLIENT017: &[&str] = &[
     "Set_SteamAPI_CCheckCallbackRegisteredInProcess", "GetISteamInventory", "GetISteamVideo", "GetISteamParentalSettings",
 ];
 
+/// Rusted: the first ISteamController (up to SDK 1.33), whose version string
+/// has no number, with the bytes each method pops: from the thunks in a game's
+/// own steam_api.dll. Its methods aren't the later ones, so it has its own
+/// name: taking SteamController005 for it left the game's stack 4 bytes off
+/// after Init(path), and I Am Bread crashed.
+const CONTROLLER_V1: (&str, &str) = ("STEAMCONTROLLER_INTERFACE_VERSION", "ISteamControllerV1");
+const CONTROLLER_V1_NAMES: &[&str] = &["Init", "Shutdown", "RunFrame", "GetControllerState", "TriggerHapticPulse", "SetOverrideMode"];
+#[cfg_attr(not(target_arch = "x86"), allow(dead_code))]
+const CONTROLLER_V1_BYTES: &[u16] = &[4, 0, 0, 8, 12, 4];
+
 /// Interface name and slot list for a version string, falling back to the
 /// nearest known version of the same interface.
 pub fn layout(version: &str) -> Option<(&'static str, &'static [&'static str])> {
     if let Some(&(_, kind, methods)) = LAYOUTS.iter().find(|(v, _, _)| *v == version) {
         return Some((kind, methods));
     }
+    if version == CONTROLLER_V1.0 {
+        return Some((CONTROLLER_V1.1, CONTROLLER_V1_NAMES));
+    }
     let (prefix, num) = split_version(version);
     if prefix == "SteamClient" && num <= 17 {
         return Some(("ISteamClient", CLIENT017));
     }
-    // Legacy unversioned (or _001/_002) Steam Controller interface used by
-    // older games such as Super Meat Boy (#232).
-    if prefix == "STEAMCONTROLLER_INTERFACE_VERSION" || prefix == "STEAMCONTROLLER_INTERFACE_VERSION_" {
+    // Legacy _001/_002 Steam Controller interface used by older games such as
+    // Super Meat Boy (#232).
+    if prefix == "STEAMCONTROLLER_INTERFACE_VERSION_" {
         return layout("SteamController005");
     }
     // Same interface, other version: newest one not newer than asked, else
@@ -69,6 +82,9 @@ pub fn layout32(version: &str) -> Option<(&'static str, Vec<(&'static str, u16)>
         return Some((kind, methods.to_vec()));
     }
     let (kind, names) = layout(version)?;
+    if version == CONTROLLER_V1.0 {
+        return Some((kind, names.iter().copied().zip(CONTROLLER_V1_BYTES.iter().copied()).collect()));
+    }
     let sizes: HashMap<&str, u16> = LAYOUTS32.iter().filter(|(_, k, _)| *k == kind).flat_map(|(_, _, m)| m.iter().copied()).collect();
     Some((kind, names.iter().map(|n| (*n, sizes.get(n).copied().or_else(|| client_bytes(kind, n)).unwrap_or(UNKNOWN))).collect()))
 }
@@ -420,6 +436,11 @@ mod tests {
             assert!(*bytes != UNKNOWN, "SteamClient017 slot {i} ({name:?}) has no size");
         }
         assert_eq!(m[24], ("GetISteamUnifiedMessages", 12));
+        // The first controller interface isn't a short form of the later ones.
+        let (kind, m) = layout32("STEAMCONTROLLER_INTERFACE_VERSION").unwrap();
+        assert_eq!(kind, "ISteamControllerV1");
+        assert_eq!(m, [("Init", 4), ("Shutdown", 0), ("RunFrame", 0), ("GetControllerState", 8), ("TriggerHapticPulse", 12), ("SetOverrideMode", 4)]);
+        assert_eq!(layout("STEAMCONTROLLER_INTERFACE_VERSION").unwrap().1.len(), 6);
         // Old versions have their own exact layouts (not a newer one's).
         let (_, m) = layout32("SteamUser019").unwrap();
         assert_eq!(m[2], ("GetSteamID", 4));
@@ -469,7 +490,10 @@ mod tests {
     #[test]
     fn legacy_steam_controller_interface_resolves() {
         let (kind, methods) = layout("STEAMCONTROLLER_INTERFACE_VERSION").expect("legacy Steam Controller layout");
-        assert_eq!(kind, "ISteamController");
+        assert_eq!(kind, "ISteamControllerV1");
         assert_eq!(methods[0], "Init");
+        // It starts, so games go on with their own controller support.
+        assert!(crate::ifaces::imp(kind, "Init").is_some());
+        assert_eq!(layout("STEAMCONTROLLER_INTERFACE_VERSION_002").unwrap().0, "ISteamController");
     }
 }

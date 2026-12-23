@@ -37,6 +37,10 @@ pub fn imp(kind: &str, name: &str) -> Option<Fp> {
         ("ISteamClient", "BShutdownIfAllPipesClosed") => f!(c_shutdown_if_closed),
         ("ISteamClient", m) if m.starts_with("GetISteam") => f!(c_get),
 
+        // The first ISteamController: starts, and never has a controller, so
+        // games use their own controller support.
+        ("ISteamControllerV1", "Init" | "Shutdown") => f!(yes),
+
         // ISteamUser
         ("ISteamUser", "GetHSteamUser") => f!(one),
         ("ISteamUser", "BLoggedOn") => f!(logged_on),

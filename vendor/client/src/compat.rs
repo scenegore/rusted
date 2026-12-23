@@ -535,7 +535,15 @@ pub fn runner_for(app_id: AppId, cfg: &Config, found: &[Runner]) -> Option<Runne
     let by_id = |id: &str| found.iter().find(|r| r.id == id).cloned();
     // Rusted: the player's choice for the game, then ProtonDB's, then the default.
     let suggested = cfg.protondb.then(|| cfg.suggested.get(&app_id)).flatten();
-    cfg.games.get(&app_id).and_then(|id| by_id(id)).or_else(|| suggested.and_then(|id| by_id(id))).or_else(|| by_id(&cfg.default)).or_else(|| found.first().cloned())
+    let suggested = suggested.and_then(|id| by_id(id)).filter(|r| r.kind != Kind::Proton || !r.wine.file_name().is_some_and(|n| proton_too_old(&n.to_string_lossy())));
+    cfg.games.get(&app_id).and_then(|id| by_id(id)).or(suggested).or_else(|| by_id(&cfg.default)).or_else(|| found.first().cloned())
+}
+
+/// Rusted: is this Proton (by its folder or release name) from before 8.0?
+/// Those always send games to the official client's library and can't be told
+/// not to (PROTON_DISABLE_LSTEAMCLIENT), so our steamclient is never reached.
+pub fn proton_too_old(name: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()).and_then(|n| n.parse::<u32>().ok()).is_some_and(|major| major < 8)
 }
 
 // ------------------------------------------------------- what installs
@@ -950,6 +958,26 @@ mod tests {
 
     fn runner(id: &str) -> Runner {
         Runner { id: id.into(), name: id.into(), kind: Kind::Wine, wine: "/x/wine".into() }
+    }
+
+    #[test]
+    fn old_protons_are_not_suggested() {
+        for old in ["Proton 7.0", "Proton 6.3", "GE-Proton7-55", "Proton-6.21-GE-2"] {
+            assert!(proton_too_old(old), "{old}");
+        }
+        for fine in ["Proton 8.0", "Proton 9.0 (Beta)", "Proton 10.0", "GE-Proton11-19-x86_64", "Proton - Experimental"] {
+            assert!(!proton_too_old(fine), "{fine}");
+        }
+        let build = |folder: &str| Runner { id: folder.into(), name: folder.into(), kind: Kind::Proton, wine: PathBuf::from("/x").join(folder) };
+        let found = vec![build("Proton 10.0"), build("Proton 8.0"), build("Proton 7.0")];
+        let mut cfg = Config::default();
+        cfg.suggested.insert(1, "Proton 8.0".into());
+        cfg.suggested.insert(2, "Proton 7.0".into());
+        assert_eq!(runner_for(1, &cfg, &found).unwrap().id, "Proton 8.0");
+        assert_eq!(runner_for(2, &cfg, &found).unwrap().id, "Proton 10.0");
+        // The player's own choice stands.
+        cfg.games.insert(2, "Proton 7.0".into());
+        assert_eq!(runner_for(2, &cfg, &found).unwrap().id, "Proton 7.0");
     }
 
     #[test]

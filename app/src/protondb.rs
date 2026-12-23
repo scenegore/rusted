@@ -72,6 +72,8 @@ pub struct Pick {
     pub votes: usize,
     /// ...out of the working reports that name a version.
     pub of: usize,
+    /// More used this one, but it's too old for Rusted.
+    pub too_old: Option<Version>,
 }
 
 impl Pick {
@@ -80,7 +82,10 @@ impl Pick {
             Version::Ge(tag) => format!("GE-Proton, mostly {tag}"),
             v => v.name(),
         };
-        format!("ProtonDB: most players use {what} ({} of {} recent working reports)", self.votes, self.of)
+        match &self.too_old {
+            None => format!("ProtonDB: most players use {what} ({} of {} recent working reports)", self.votes, self.of),
+            Some(old) => format!("ProtonDB: {} of {} recent working reports use {what}. More use {}, which is too old for Steam features in Rusted", self.votes, self.of, old.name()),
+        }
     }
 }
 
@@ -160,7 +165,13 @@ fn tally(app: AppId, reports: &[Report]) -> Option<Pick> {
     }
     let ge_votes: usize = ge.values().sum();
     let of = ge_votes + valve.values().sum::<usize>();
-    let best_ge = ge.into_iter().max_by_key(|(tag, n)| (*n, ge_numbers(tag))).map(|(tag, _)| (Version::Ge(tag), ge_votes));
+    // Those Rusted can't use lose their votes, but are still told about.
+    let (old_ge, ge): (HashMap<_, _>, HashMap<_, _>) = ge.into_iter().partition(|(tag, _)| compat::proton_too_old(tag));
+    let (old, valve): (HashMap<_, _>, HashMap<_, _>) = valve.into_iter().partition(|(v, _)| matches!(v, Version::Valve(v) if compat::proton_too_old(v)));
+    let old_ge_votes: usize = old_ge.values().sum();
+    let best = |ge: HashMap<String, usize>, votes: usize| ge.into_iter().max_by_key(|(tag, n)| (*n, ge_numbers(tag))).map(|(tag, _)| (Version::Ge(tag), votes));
+    let best_ge = best(ge, ge_votes - old_ge_votes);
+    let best_old = old.into_iter().chain(best(old_ge, old_ge_votes)).max_by_key(|(v, n)| (*n, v.name()));
     // On a tie: Valve's newest, then Experimental, then GE.
     let order = |v: &Version| match v {
         Version::Valve(v) => (2, v.split('.').filter_map(|n| n.parse::<u32>().ok()).collect::<Vec<_>>()),
@@ -168,7 +179,8 @@ fn tally(app: AppId, reports: &[Report]) -> Option<Pick> {
         Version::Ge(_) => (0, Vec::new()),
     };
     let (version, votes) = valve.into_iter().chain(best_ge).max_by_key(|(v, n)| (*n, order(v)))?;
-    Some(Pick { version, votes, of })
+    let too_old = best_old.filter(|(_, n)| *n > votes).map(|(v, _)| v);
+    Some(Pick { version, votes, of, too_old })
 }
 
 /// The number ProtonDB's website names a game's report file with.
@@ -283,7 +295,7 @@ mod tests {
         l.extend(vec![report("yes", "native", "10.0-3", ""); 9]);
         l.extend(vec![report("no", "experimental", "10.0-3", ""); 9]);
         l.push(report("yes", "older", "9.0-4", ""));
-        assert_eq!(count(&l), Some(Pick { version: Version::Valve("10.0".into()), votes: 3, of: 4 }));
+        assert_eq!(count(&l), Some(Pick { version: Version::Valve("10.0".into()), votes: 3, of: 4, too_old: None }));
         assert_eq!(count(&[]), None);
     }
 
@@ -298,7 +310,20 @@ mod tests {
             report("yes", "ge", "10.0-3", "../../evil"),
         ];
         // Three with one vote each: the newest, compared as numbers.
-        assert_eq!(count(&l), Some(Pick { version: Version::Ge("GE-Proton11-9".into()), votes: 3, of: 5 }));
+        assert_eq!(count(&l), Some(Pick { version: Version::Ge("GE-Proton11-9".into()), votes: 3, of: 5, too_old: None }));
+    }
+
+    #[test]
+    fn versions_too_old_for_rusted_are_passed_over() {
+        let mut l = vec![report("yes", "older", "7.0-6", ""); 5];
+        l.push(report("yes", "ge", "", "GE-Proton7-55"));
+        assert_eq!(count(&l), None);
+        l.extend(vec![report("yes", "official", "8.0-5", ""); 2]);
+        let p = count(&l).unwrap();
+        assert_eq!(p, Pick { version: Version::Valve("8.0".into()), votes: 2, of: 8, too_old: Some(Version::Valve("7.0".into())) });
+        assert_eq!(p.summary(), "ProtonDB: 2 of 8 recent working reports use Proton 8.0. More use Proton 7.0, which is too old for Steam features in Rusted");
+        l.extend(vec![report("yes", "official", "8.0-5", ""); 4]);
+        assert_eq!(count(&l).unwrap().too_old, None);
     }
 
     #[test]
@@ -326,7 +351,7 @@ mod tests {
     #[ignore]
     fn protondb_live() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        for app in [1761390, 1245620, 489830] {
+        for app in [1761390, 1245620, 489830, 246580] {
             let pick = rt.block_on(fetch(app)).expect("lookup").expect("a pick");
             println!("{app}: {} -> {:?}", pick.summary(), pick.version.installed().map(|r| r.wine));
         }

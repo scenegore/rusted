@@ -155,7 +155,13 @@ pub fn command(runner: &Runner, prefix: &Path) -> std::process::Command {
             c
         }
         None => {
-            let mut c = std::process::Command::new(runner.wine.join("proton"));
+            let script = runner.wine.join("proton");
+            make_executable(&script);
+            if let Err(e) = unpack_dist(&runner.wine) {
+                // Its script tries by itself then.
+                tracing::warn!("couldn't unpack {}: {e}", runner.name);
+            }
+            let mut c = std::process::Command::new(script);
             c.arg("waitforexitandrun");
             c
         }
@@ -165,6 +171,49 @@ pub fn command(runner: &Runner, prefix: &Path) -> std::process::Command {
         cmd.env("SteamAppId", a.to_string()).env("SteamGameId", a.to_string()).env("STEAM_COMPAT_APP_ID", a.to_string());
     }
     cmd
+}
+
+/// Rusted: let Linux run a Proton script that was downloaded without the
+/// permission for it (by a Rusted from before the downloader set it).
+fn make_executable(script: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(m) = std::fs::metadata(script) else { return };
+    let mode = m.permissions().mode();
+    if m.is_file() && mode & 0o100 == 0 {
+        if let Err(e) = std::fs::set_permissions(script, std::fs::Permissions::from_mode(mode | 0o755)) {
+            tracing::warn!("couldn't make {} executable: {e}", script.display());
+        }
+    }
+}
+
+/// Rusted: Proton 8 and older come as an archive that their script unpacks on
+/// first use. Python 3.14 refuses to (the prefix inside links `z:` to `/`),
+/// so it's done here, when the script would. Blocking.
+fn unpack_dist(proton: &Path) -> Result<(), String> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(archive) = ["", ".xz", ".bz2", ".gz"].iter().map(|x| proton.join(format!("proton_dist.tar{x}"))).find(|p| p.is_file()) else { return Ok(()) };
+    let version = std::fs::read(proton.join("version")).map_err(|e| format!("version: {e}"))?;
+    let dist = proton.join("dist");
+    if std::fs::read(dist.join("version")).is_ok_and(|v| v == version) {
+        return Ok(());
+    }
+    tracing::info!("unpacking {}", archive.display());
+    let scratch = proton.join(".dist-unpack");
+    let clear = |dir: &Path| if dir.exists() { std::fs::remove_dir_all(dir) } else { Ok(()) };
+    let unpack = || -> Result<(), String> {
+        clear(&scratch).and_then(|_| std::fs::create_dir(&scratch)).map_err(|e| e.to_string())?;
+        let out = std::process::Command::new("tar").arg("-xf").arg(&archive).arg("-C").arg(&scratch).output().map_err(|e| format!("tar: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("tar failed").to_string());
+        }
+        // Last, like the script: with it there, the folder is complete.
+        std::fs::write(scratch.join("version"), &version).map_err(|e| e.to_string())?;
+        clear(&dist).and_then(|_| std::fs::rename(&scratch, &dist)).map_err(|e| e.to_string())
+    };
+    unpack().inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&scratch);
+    })
 }
 
 /// Make the prefix now (Proton does it on first use; doing it here keeps it
@@ -297,6 +346,12 @@ mod tests {
         let data = format!("/tmp/rusted-stop-test-{}", std::process::id());
         let sleep = |data: &str| Command::new("sleep").arg("60").env(DATA_PATH, data).process_group(0).spawn().unwrap();
         let (mut launcher, mut game, mut other) = (sleep(&data), sleep(&data), sleep("/tmp/rusted-stop-test-other"));
+        // Until they run `sleep` itself, their environment can't be read.
+        for p in [&launcher, &game, &other] {
+            while data_path_of(p.id()).is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
         // Reap them as they end, or they'd stay listed as zombies.
         let pid = launcher.id();
         let waiter = std::thread::spawn(move || (launcher.wait().unwrap(), game.wait().unwrap()));
@@ -337,5 +392,57 @@ mod tests {
         v.sort_by(|a, b| rank(b).cmp(&rank(a)));
         let names: Vec<_> = v.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, vec!["GE-Proton10-3", "GE-Proton9-20", "Proton - Experimental", "Proton 9.0"]);
+    }
+
+    #[test]
+    fn old_protons_are_unpacked_once() {
+        let dir = std::env::temp_dir().join(format!("rusted-dist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/pfx")).unwrap();
+        std::fs::write(dir.join("src/wine"), b"w").unwrap();
+        std::os::unix::fs::symlink("/", dir.join("src/pfx/z:")).unwrap();
+        // Nothing to unpack: newer Protons.
+        assert_eq!(super::unpack_dist(&dir), Ok(()));
+        assert!(!dir.join("dist").exists());
+        assert!(std::process::Command::new("tar").arg("-cf").arg(dir.join("proton_dist.tar")).arg("-C").arg(dir.join("src")).arg(".").status().unwrap().success());
+        std::fs::write(dir.join("version"), b"1 proton-7").unwrap();
+        // What a failed try left goes.
+        std::fs::create_dir_all(dir.join("dist/half")).unwrap();
+        assert_eq!(super::unpack_dist(&dir), Ok(()));
+        assert!(dir.join("dist/wine").is_file() && !dir.join("dist/half").exists());
+        assert_eq!(std::fs::read_link(dir.join("dist/pfx/z:")).unwrap(), Path::new("/"));
+        // Not again until there's another version, and a bad archive changes nothing.
+        std::fs::write(dir.join("dist/mine"), b"").unwrap();
+        assert_eq!(super::unpack_dist(&dir), Ok(()));
+        assert!(dir.join("dist/mine").exists());
+        std::fs::write(dir.join("version"), b"2 proton-7").unwrap();
+        std::fs::write(dir.join("proton_dist.tar"), b"not an archive").unwrap();
+        assert!(super::unpack_dist(&dir).is_err());
+        assert!(dir.join("dist/mine").exists() && !dir.join(".dist-unpack").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `RUSTED_PROTON=<folder> cargo test -p client unpack_real -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn unpack_real() {
+        let start = std::time::Instant::now();
+        println!("{:?} in {:.1} s", super::unpack_dist(Path::new(&std::env::var("RUSTED_PROTON").unwrap())), start.elapsed().as_secs_f32());
+    }
+
+    #[test]
+    fn proton_without_the_permission_gets_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = std::env::temp_dir().join(format!("rusted-proton-{}", std::process::id()));
+        std::fs::write(&f, b"").unwrap();
+        let mode = || std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        super::make_executable(&f);
+        assert_eq!(mode(), 0o755);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o700)).unwrap();
+        super::make_executable(&f);
+        assert_eq!(mode(), 0o700);
+        std::fs::remove_file(&f).unwrap();
+        super::make_executable(&f);
     }
 }

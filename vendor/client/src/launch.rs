@@ -275,7 +275,7 @@ fn executable(app: &OwnedApp, install_dir: &Path) -> Option<PathBuf> {
 
 fn executable_for(app: &OwnedApp, install_dir: &Path, os: &str) -> Option<PathBuf> {
     let opt = app.launch.iter().find(|o| o.runs_on(os) && !o.executable.is_empty())?;
-    Some(program(&install_dir.join(normalize(&opt.executable))))
+    Some(program(&in_folder(install_dir, &opt.executable)))
 }
 
 /// What actually runs for a launch option's executable: for a macOS app
@@ -563,8 +563,8 @@ pub fn spawn_compat(app: &OwnedApp, install_dir: &Path, args: &LaunchArgs, how: 
     let opt = pick_launch_option(app, args.launch_index, true)
         .ok_or_else(|| format!("{} has no Windows launch option", app.name))?;
     let (runner, prefix) = compat_runner(app)?;
-    let exe = install_dir.join(normalize(&opt.executable));
-    let cwd = if opt.working_dir.is_empty() { exe.parent().unwrap_or(install_dir).to_path_buf() } else { install_dir.join(normalize(&opt.working_dir)) };
+    let exe = in_folder(install_dir, &opt.executable);
+    let cwd = if opt.working_dir.is_empty() { exe.parent().unwrap_or(install_dir).to_path_buf() } else { in_folder(install_dir, &opt.working_dir) };
     let mut game_args: Vec<String> = split_args(&opt.arguments);
     game_args.extend(split_args(&args.user));
     game_args.extend(connect);
@@ -633,13 +633,13 @@ fn command(app: &OwnedApp, install_dir: &Path, extra_args: &str, connect: &[Stri
     let opt = pick_launch_option(app, launch_index, false)
         .ok_or_else(|| format!("{} has no launch option for this OS", app.name))?;
 
-    let target = install_dir.join(normalize(&opt.executable));
+    let target = in_folder(install_dir, &opt.executable);
     let exe = program(&target);
     let cwd = if opt.working_dir.is_empty() {
         // A bundle runs from the folder it's in, like Steam does on macOS.
         if exe != target { target.parent() } else { exe.parent() }.unwrap_or(install_dir).to_path_buf()
     } else {
-        install_dir.join(normalize(&opt.working_dir))
+        in_folder(install_dir, &opt.working_dir)
     };
     tracing::info!("launching {} ({})", app.name, exe.display());
 
@@ -655,6 +655,32 @@ fn command(app: &OwnedApp, install_dir: &Path, extra_args: &str, connect: &[Stri
 
 fn normalize(p: &str) -> String {
     if cfg!(windows) { p.replace('/', "\\") } else { p.replace('\\', "/") }
+}
+
+/// Rusted: a launch option's path inside the game's folder. Windows ignores
+/// capitals in names, so Steam's "iambread.exe" may be "IamBread.exe" on disk:
+/// where the exact name isn't there, one that differs only in those is used.
+fn in_folder(dir: &Path, rel: &str) -> PathBuf {
+    let rel = normalize(rel);
+    let exact = dir.join(&rel);
+    if cfg!(windows) || exact.exists() {
+        return exact;
+    }
+    let mut path = dir.to_path_buf();
+    for part in Path::new(&rel).components() {
+        let next = path.join(part);
+        let found = if next.exists() { None } else { same_but_capitals(&path, part.as_os_str()) };
+        path = found.unwrap_or(next);
+    }
+    path
+}
+
+fn same_but_capitals(dir: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
+    let want = name.to_str()?.to_lowercase();
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.to_lowercase() == want)).map(|e| e.path()).collect();
+    // The same one every time, should there be more.
+    found.sort();
+    found.into_iter().next()
 }
 
 /// Rusted: [`split_args`] for the Linux launch options parser.
@@ -2170,6 +2196,23 @@ mod tests {
 
 #[cfg(test)]
 mod flatpak_tests {
+    #[test]
+    fn game_files_are_found_whatever_their_capitals() {
+        let dir = std::env::temp_dir().join(format!("rusted-case-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Bin/Win64")).unwrap();
+        for f in ["IamBread.exe", "Bin/Win64/Game.exe", "a.exe", "A.exe"] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let find = |rel: &str| super::in_folder(&dir, rel).strip_prefix(&dir).unwrap().to_str().unwrap().to_string();
+        assert_eq!(find("iambread.exe"), "IamBread.exe");
+        assert_eq!(find("bin\\win64\\game.EXE"), "Bin/Win64/Game.exe");
+        assert_eq!(find("bin/win64"), "Bin/Win64");
+        // The exact name comes first, and a missing one stays as it was asked for.
+        assert_eq!(find("a.exe"), "a.exe");
+        assert_eq!(find("bin/none.exe"), "Bin/none.exe");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_pipe_with_a_reader_is_an_open_steam() {
         let dir = std::env::temp_dir().join(format!("rusted-pipe-{}", std::process::id()));

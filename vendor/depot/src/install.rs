@@ -846,7 +846,9 @@ fn unix_finish(dir: &Path, jobs: &[DepotJob]) -> Result<()> {
                 ensure_real_dir(parent)?;
             }
             std::os::unix::fs::symlink(&target, &path)?;
-        } else if !f.directory && (f.executable || is_bundle_program(&f.name)) {
+        } else if !f.directory && (cfg!(target_os = "linux") || f.executable || is_bundle_program(&f.name)) {
+            // Rusted: on Linux every file, like the official client: depots
+            // often flag nothing (Proton 7.0's `proton` script couldn't start).
             let path = resolve_inside(dir, &f.name)?;
             if let Ok(m) = fs::symlink_metadata(&path)
                 && !is_symlink_or_reparse(&m)
@@ -924,7 +926,7 @@ mod tests {
         let mode = |f: &str| fs::metadata(dir.join(f)).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode("G.app/Contents/MacOS/G"), 0o755);
         assert_eq!(mode("run.sh"), 0o755);
-        assert_eq!(mode("data.txt"), 0o644);
+        assert_eq!(mode("data.txt"), if cfg!(target_os = "linux") { 0o755 } else { 0o644 });
         assert_eq!(fs::read_link(dir.join("Lib.framework/Versions/Current")).unwrap(), Path::new("A"));
         let _ = fs::remove_dir_all(&dir);
     }

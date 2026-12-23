@@ -33,6 +33,11 @@ Every change is marked with a `Rusted` comment in the code.
 | `client/src/launch.rs` | Turns off Proton's `lsteamclient` redirect for games started with our `steamclient64.dll`, which it otherwise takes over. |
 | `client/src/compat.rs` | Saves in a Proton prefix are always `steamuser`'s, also before the prefix is made (the first cloud sync put them in another user's folder). |
 | `client/src/launch.rs`, `client/src/compat_linux.rs` | Stop closes everything in a Proton game's prefix: Wine's processes leave the process group that was stopped before. |
+| `steamclient/src/vt.rs`, `ifaces.rs` | The first `ISteamController` (version string without a number) has its own layout; with SteamController005's, 32-bit games crashed after `Init`. |
+| `depot/src/install.rs` | On Linux every downloaded file may be run, like the official client's; `client/src/compat_linux.rs` repairs a Proton downloaded before that. |
+| `client/src/compat.rs` | `proton_too_old()`: Protons before 8.0 are never suggested, as our steamclient can't load in them. |
+| `client/src/compat_linux.rs` | Unpacks Proton 8 and older itself: their script can't with Python 3.14. |
+| `client/src/launch.rs` | `in_folder()`: game files are found whatever their capitals, as on Windows. |
 | `client/src/launch.rs` | `official_steam_open()` and `used_elsewhere()`, to explain when the official client and Rusted sign each other out. |
 | `client/src/launch.rs` | In a Flatpak, games for the official client open through `steam://` links. |
 | `client/src/compat.rs` | `linux_umu()`: whether umu-launcher is installed, for the interface. |
