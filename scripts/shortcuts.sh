@@ -5,6 +5,7 @@
 # Usage: scripts/shortcuts.sh [--undo]   (--undo: back to Steam)
 set -euo pipefail
 id=io.github.scenegore.Rusted
+prefix="Rusted - "
 
 undo=
 case "${1:-}" in
@@ -22,16 +23,26 @@ shopt -s nullglob
 n=0
 for dir in "${dirs[@]}"; do
   for f in "$dir"/*.desktop; do
-    # Up to 10 digits: longer ids are programs added to Steam by hand, which
-    # only Steam knows.
+    name=$(basename "$f")
+    # In the app menu it also gets a new file name: GNOME can go on running the
+    # command it remembers for a name it knows, until the next sign-in.
+    new=$name
     if [[ -n "$undo" ]]; then
       grep -qE "^Exec=flatpak run $id --play [0-9]+$" "$f" || continue
       sed -i -E "s|^Exec=flatpak run $id --play ([0-9]+)$|Exec=steam steam://rungameid/\1|; s|^Comment=Play this game with Rusted$|Comment=Play this game on Steam|" "$f"
+      new=${name#"$prefix"}
     else
-      grep -qE '^Exec=(/usr/bin/)?steam steam://rungameid/[0-9]{1,10}$' "$f" || continue
-      sed -i -E "s|^Exec=(/usr/bin/)?steam steam://rungameid/([0-9]{1,10})$|Exec=flatpak run $id --play \2|; s|^Comment=Play this game on Steam$|Comment=Play this game with Rusted|" "$f"
+      # Up to 10 digits: longer ids are programs added to Steam by hand, which
+      # only Steam knows.
+      if grep -qE '^Exec=(/usr/bin/)?steam steam://rungameid/[0-9]{1,10}$' "$f"; then
+        sed -i -E "s|^Exec=(/usr/bin/)?steam steam://rungameid/([0-9]{1,10})$|Exec=flatpak run $id --play \2|; s|^Comment=Play this game on Steam$|Comment=Play this game with Rusted|" "$f"
+      elif ! grep -qE "^Exec=flatpak run $id --play [0-9]+$" "$f" || [[ "$dir" != "${dirs[0]}" || "$name" == "$prefix"* ]]; then
+        continue
+      fi
+      [[ "$dir" == "${dirs[0]}" ]] && new=$prefix${name#"$prefix"}
     fi
-    echo "Changed: $(basename "$f" .desktop)"
+    [[ "$new" == "$name" ]] || mv -f -- "$f" "$dir/$new"
+    echo "Changed: ${name%.desktop}"
     n=$((n + 1))
   done
 done
