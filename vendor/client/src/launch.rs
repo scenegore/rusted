@@ -403,10 +403,13 @@ pub fn steamclient_dll(is64: bool) -> Option<PathBuf> {
         return (pe_is_64bit(&p) == Some(is64)).then_some(p);
     }
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    // Rusted: in a folder of their own, as it goes on the games' PATH and
+    // the one Rusted is in holds GTK's DLLs.
+    let own = dir.join("steam");
     let mut candidates: Vec<PathBuf> = if is64 {
-        vec![dir.join("steamclient64.dll"), dir.join("steamclient.dll")]
+        vec![own.join("steamclient64.dll"), dir.join("steamclient64.dll"), dir.join("steamclient.dll")]
     } else {
-        vec![dir.join("steamclient32.dll"), dir.join("steamclient.dll")]
+        vec![own.join("steamclient32.dll"), dir.join("steamclient32.dll"), dir.join("steamclient.dll")]
     };
     if !is64 {
         if let (Some(profile), Some(target)) = (dir.file_name(), dir.parent()) {
@@ -2196,6 +2199,8 @@ mod tests {
 
 #[cfg(test)]
 mod flatpak_tests {
+    // Windows finds them by itself.
+    #[cfg(not(windows))]
     #[test]
     fn game_files_are_found_whatever_their_capitals() {
         let dir = std::env::temp_dir().join(format!("rusted-case-{}", std::process::id()));
@@ -2213,6 +2218,7 @@ mod flatpak_tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_pipe_with_a_reader_is_an_open_steam() {
         let dir = std::env::temp_dir().join(format!("rusted-pipe-{}", std::process::id()));

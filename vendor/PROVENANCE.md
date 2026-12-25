@@ -41,3 +41,4 @@ Every change is marked with a `Rusted` comment in the code.
 | `client/src/launch.rs` | `official_steam_open()` and `used_elsewhere()`, to explain when the official client and Rusted sign each other out. |
 | `client/src/launch.rs` | In a Flatpak, games for the official client open through `steam://` links. |
 | `client/src/compat.rs` | `linux_umu()`: whether umu-launcher is installed, for the interface. |
+| `client/src/launch.rs` | On Windows, our steamclient DLLs are looked for in `steam\` beside the exe first: their folder goes on the games' `PATH`, and the exe's holds GTK's DLLs. Tests of Linux behavior are left out there. |

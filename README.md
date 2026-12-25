@@ -1,8 +1,8 @@
 # Rusted
 
 An unofficial, native Steam client written in Rust, with a GTK4 + libadwaita
-interface. Linux first (Windows games through Proton), with Windows and macOS
-builds planned. **Not affiliated with or endorsed by Valve.** Steam is a
+interface. Linux first (Windows games through Proton), with an early Windows
+build and macOS planned. **Not affiliated with or endorsed by Valve.** Steam is a
 trademark of Valve Corporation.
 
 > **Status: early.** Signing in, the library, and playing a Windows game
@@ -40,7 +40,7 @@ trademark of Valve Corporation.
 
 Not there yet: voice chat, the in-game overlay, Big Picture mode, Steam
 features inside native Linux games (achievements, cloud from the game itself),
-Workshop browsing, screenshots, badges, and Windows/macOS builds.
+Workshop browsing, screenshots, badges, and macOS builds.
 
 ## Themes
 
@@ -112,6 +112,22 @@ cargo build --release
 # voice chat (optional) needs CMake, so leave it out of test runs
 cargo test --workspace --exclude voice
 ```
+
+### Windows
+
+Early, and tried in Wine only so far. Get the zip from the
+[releases](https://github.com/scenegore/rusted/releases), unpack all of it and
+start `rusted.exe`. It isn't signed, so Windows may warn about it.
+
+To build it on Windows, in [MSYS2](https://www.msys2.org)'s UCRT64 terminal:
+
+```sh
+pacman -S zip mingw-w64-ucrt-x86_64-{rust,gcc,pkgconf,gtk4,libadwaita,adwaita-icon-theme}
+cargo build --release -p rusted --target x86_64-pc-windows-gnu
+```
+
+`scripts/windows-package.sh /ucrt64` then puts it in a zip with GTK and the
+Steam DLLs, which `scripts/steamclient-win.sh --release` makes on Linux.
 
 ### Flatpak
 
